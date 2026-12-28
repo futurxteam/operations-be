@@ -1,0 +1,14 @@
+const express = require('express');
+const userController = require('../controllers/userController');
+const { authenticate } = require('../middleware/authMiddleware');
+const { requirePermission } = require('../middleware/rbacMiddleware');
+const { PERMISSIONS } = require('../utils/permissions');
+
+const router = express.Router();
+router.use(authenticate);
+
+router.get('/', userController.listUsers);
+router.post('/', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE), userController.createUser);
+router.put('/:id', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE), userController.updateUser);
+
+module.exports = router;

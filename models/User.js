@@ -1,0 +1,26 @@
+const mongoose = require('mongoose');
+
+const userSchema = new mongoose.Schema(
+  {
+    organizationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
+    employeeId: { type: String, required: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    email: { type: String, required: true, trim: true, lowercase: true },
+    passwordHash: { type: String, required: true },
+    designation: { type: String, default: 'Employee' },
+    departmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null, index: true },
+    reportingManagerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    roleIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Role' }],
+    status: { type: String, enum: ['ACTIVE', 'INACTIVE', 'TRANSFERRED'], default: 'ACTIVE' },
+    isSystemAdmin: { type: Boolean, default: false },
+    resetToken: { type: String, default: null },
+    resetTokenExpiresAt: { type: Date, default: null },
+    lastLoginAt: { type: Date, default: null },
+  },
+  { timestamps: true }
+);
+
+userSchema.index({ organizationId: 1, email: 1 }, { unique: true });
+userSchema.index({ organizationId: 1, employeeId: 1 }, { unique: true });
+
+module.exports = mongoose.model('User', userSchema);
