@@ -159,6 +159,30 @@ exports.updateMeeting = asyncHandler(async (req, res) => {
   }
   await meeting.save();
 
+  if (Array.isArray(req.body.participantIds)) {
+    const ownerIdStr = String(meeting.ownerId);
+    const desiredIds = new Set([ownerIdStr, ...req.body.participantIds.map(String)]);
+    await MeetingParticipant.deleteMany({
+      meetingId: meeting._id,
+      userId: { $nin: Array.from(desiredIds) },
+      role: { $ne: 'OWNER' },
+    });
+    for (const uid of desiredIds) {
+      await MeetingParticipant.updateOne(
+        { meetingId: meeting._id, userId: uid },
+        {
+          $setOnInsert: {
+            organizationId: req.user.organizationId,
+            meetingId: meeting._id,
+            userId: uid,
+            role: uid === ownerIdStr ? 'OWNER' : 'PARTICIPANT',
+          },
+        },
+        { upsert: true }
+      );
+    }
+  }
+
   await recordAudit({
     organizationId: req.user.organizationId,
     actorId: req.user._id,

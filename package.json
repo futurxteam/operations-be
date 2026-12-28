@@ -1,7 +1,7 @@
 {
   "name": "pdca-meeting-management-server",
   "version": "1.0.0",
-  "description": "Weekly PDCA Meeting Management & Organizational Intelligence Platform - Backend (Phase 1)",
+  "description": "Weekly PDCA Meeting Management & Operations Management Platform - Backend (Phase 1)",
   "main": "server.js",
   "type": "commonjs",
   "scripts": {
