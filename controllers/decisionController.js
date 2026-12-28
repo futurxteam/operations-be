@@ -1,6 +1,7 @@
 const Decision = require('../models/Decision');
 const Task = require('../models/Task');
 const TaskCollaborator = require('../models/TaskCollaborator');
+const User = require('../models/User');
 const { asyncHandler, AppError } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
@@ -77,6 +78,11 @@ exports.generateTasksFromDecision = asyncHandler(async (req, res) => {
   for (const item of tasks) {
     taskCount += 1;
     const taskCode = `ACT-${String(taskCount).padStart(4, '0')}`;
+    let resolvedDeptId = item.departmentId || decision.departmentId || null;
+    if (!resolvedDeptId && item.primaryOwnerId) {
+      const ownerDoc = await User.findById(item.primaryOwnerId).select('departmentId').lean();
+      resolvedDeptId = ownerDoc?.departmentId || null;
+    }
     const created = await Task.create({
       organizationId: req.user.organizationId,
       taskCode,
@@ -87,7 +93,7 @@ exports.generateTasksFromDecision = asyncHandler(async (req, res) => {
       sourceDecisionId: decision._id,
       primaryOwnerId: item.primaryOwnerId,
       originalOwnerId: item.primaryOwnerId,
-      departmentId: item.departmentId || decision.departmentId,
+      departmentId: resolvedDeptId,
       reviewerId: item.reviewerId || req.user._id,
       startDate: item.startDate ? new Date(item.startDate) : new Date(),
       deadline: new Date(item.deadline),
