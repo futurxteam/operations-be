@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const User = require('../models/User');
+const env = require('../config/environment');
 const { asyncHandler, AppError, parsePagination, buildPageMeta } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
@@ -30,7 +31,7 @@ exports.listUsers = asyncHandler(async (req, res) => {
 });
 
 exports.createUser = asyncHandler(async (req, res) => {
-  const { employeeId, name, email, password, designation, departmentId, reportingManagerId, roleIds } = req.body;
+  const { employeeId, name, email, password, designation, departmentId, reportingManagerId, roleIds, employeeType, lmsLink } = req.body;
   if (!employeeId || !name || !email || !password) {
     throw new AppError('employeeId, name, email, and password are required', 400);
   }
@@ -42,7 +43,9 @@ exports.createUser = asyncHandler(async (req, res) => {
     name,
     email: email.toLowerCase().trim(),
     passwordHash,
-    designation: designation || 'Employee',
+    designation: designation || (employeeType === 'FACULTY' ? 'Faculty' : 'Employee'),
+    employeeType: employeeType === 'FACULTY' ? 'FACULTY' : 'STAFF',
+    lmsLink: lmsLink || { linked: false },
     departmentId: departmentId || null,
     reportingManagerId: reportingManagerId || null,
     roleIds: roleIds || [],
@@ -84,9 +87,11 @@ exports.updateUser = asyncHandler(async (req, res) => {
     status: user.status,
   };
 
-  const { name, designation, departmentId, reportingManagerId, roleIds, status, password } = req.body;
+  const { name, designation, departmentId, reportingManagerId, roleIds, status, password, employeeType, lmsLink } = req.body;
   if (name !== undefined) user.name = name;
   if (designation !== undefined) user.designation = designation;
+  if (employeeType !== undefined) user.employeeType = employeeType === 'FACULTY' ? 'FACULTY' : 'STAFF';
+  if (lmsLink !== undefined) user.lmsLink = lmsLink;
   if (departmentId !== undefined) user.departmentId = departmentId || null;
   if (reportingManagerId !== undefined) user.reportingManagerId = reportingManagerId || null;
   if (roleIds !== undefined) user.roleIds = roleIds;
@@ -121,4 +126,48 @@ exports.updateUser = asyncHandler(async (req, res) => {
     .select('-passwordHash');
 
   res.json({ success: true, user: populated });
+});
+
+exports.lookupLmsFaculty = asyncHandler(async (req, res) => {
+  const email = String(req.query.email || '').trim().toLowerCase();
+  if (!email) throw new AppError('Faculty email is required for LMS lookup', 400);
+
+  if (!env.lms.apiBaseUrl) {
+    return res.json({
+      success: true,
+      configured: false,
+      found: false,
+      message: 'LMS_API_BASE_URL is not configured in server .env yet.',
+    });
+  }
+
+  const base = env.lms.apiBaseUrl.replace(/\/+$/, '').replace(/\/api$/i, '');
+  const resp = await fetch(`${base}/api/external/faculty/lookup?email=${encodeURIComponent(email)}`, {
+    headers: env.lms.serviceKey ? { 'x-api-key': env.lms.serviceKey } : {},
+  });
+
+  if (!resp.ok) {
+    return res.json({
+      success: true,
+      configured: true,
+      found: false,
+      message: `LMS lookup returned status ${resp.status}`,
+    });
+  }
+
+  const data = await resp.json().catch(() => ({}));
+  const faculty = data.faculty || data.user || null;
+  res.json({
+    success: true,
+    configured: true,
+    found: Boolean(faculty),
+    faculty: faculty
+      ? {
+          lmsFacultyId: String(faculty._id || faculty.id || faculty.facultyId || ''),
+          name: faculty.name || '',
+          email: faculty.email || email,
+          department: faculty.department || '',
+        }
+      : null,
+  });
 });

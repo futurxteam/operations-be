@@ -42,9 +42,18 @@ exports.getOrganizationDashboard = asyncHandler(async (req, res) => {
   const orgId = req.user.organizationId;
   const now = new Date();
 
+  const upcomingFilter = { organizationId: orgId, status: 'SCHEDULED', date: { $gte: now } };
+  if (req.userScope !== 'ORG' && !req.userPermissions.has('*')) {
+    upcomingFilter.meetingLevel = { $ne: 'DIRECTORS_MEETING' };
+  }
+
   const [totalMeetings, upcomingMeetings, tasks, departments, recentActivities] = await Promise.all([
-    Meeting.countDocuments({ organizationId: orgId }),
-    Meeting.find({ organizationId: orgId, status: 'SCHEDULED', date: { $gte: now } })
+    Meeting.countDocuments(
+      req.userScope !== 'ORG' && !req.userPermissions.has('*')
+        ? { organizationId: orgId, meetingLevel: { $ne: 'DIRECTORS_MEETING' } }
+        : { organizationId: orgId }
+    ),
+    Meeting.find(upcomingFilter)
       .sort({ date: 1 })
       .limit(5)
       .populate('ownerId', 'name'),

@@ -19,7 +19,7 @@ const EVENT_TO_EMAIL_TRIGGER = {
   [DOMAIN_EVENTS.EMPLOYEE_HANDOVER_COMPLETED]: 'handoverCompleted',
 };
 
-async function notifyUsers({ organizationId, userIds, eventType, title, message, entityType, entityId }) {
+async function notifyUsers({ organizationId, userIds, eventType, title, message, html = null, entityType, entityId }) {
   const uniqueIds = [...new Set((userIds || []).filter(Boolean).map(String))];
   if (!uniqueIds.length) return;
 
@@ -50,6 +50,7 @@ async function notifyUsers({ organizationId, userIds, eventType, title, message,
           to: user.email,
           subject: `[PDCA] ${title}`,
           text: message,
+          html,
         }).catch(() => {});
       }
     }
@@ -57,15 +58,48 @@ async function notifyUsers({ organizationId, userIds, eventType, title, message,
 }
 
 function registerNotificationListeners() {
-  eventBus.on(DOMAIN_EVENTS.MEETING_SCHEDULED, (p) =>
-    notifyUsers({
+  eventBus.on(DOMAIN_EVENTS.MEETING_SCHEDULED, (p) => {
+    const agendaLines = (p.agendas || []).length
+      ? p.agendas.map((a) => `#${a.order} ${a.title} (${a.pdcaStage} • ${a.priority})`).join('\n')
+      : 'No initial agendas added yet.';
+    const agendaHtml = (p.agendas || []).length
+      ? `<ul>${p.agendas.map((a) => `<li><strong>#${a.order} ${a.title}</strong> (${a.pdcaStage} • ${a.priority})</li>`).join('')}</ul>`
+      : '<p style="color:#64748b;">No initial agendas added yet.</p>';
+    const levelLabel = p.meetingLevel === 'DIRECTORS_MEETING' ? 'Directors Meeting' : p.meetingLevel === 'ORG_WIDE' ? 'Organization-Wide' : 'Department Level';
+    const suggestLink = p.suggestUrl || '';
+
+    return notifyUsers({
       organizationId: p.organizationId,
       userIds: p.participantIds,
       eventType: DOMAIN_EVENTS.MEETING_SCHEDULED,
-      title: 'New Meeting Scheduled',
-      message: `Meeting "${p.title}" has been scheduled for ${new Date(p.date).toLocaleDateString()}.`,
+      title: `New Meeting: ${p.meetingCode || ''} ${p.title}`.trim(),
+      message: `${levelLabel} "${p.title}" scheduled for ${new Date(p.date).toLocaleDateString()} (${p.startTime || ''}–${p.endTime || ''}).\n\nAgenda List:\n${agendaLines}${suggestLink ? `\n\nSuggest Agenda (Login Required): ${suggestLink}` : ''}`,
+      html: `<div style="font-family:sans-serif;line-height:1.5;color:#0f172a;">
+        <h3 style="margin:0 0 8px;">${p.meetingCode ? `[${p.meetingCode}] ` : ''}${p.title}</h3>
+        <p style="margin:0 0 10px;"><strong>Type:</strong> ${levelLabel} &nbsp;|&nbsp; <strong>Date:</strong> ${new Date(p.date).toLocaleDateString()} (${p.startTime || ''}–${p.endTime || ''})</p>
+        <h4 style="margin:12px 0 6px;">Agenda List</h4>
+        ${agendaHtml}
+        ${suggestLink ? `<p style="margin-top:16px;"><a href="${suggestLink}" style="display:inline-block;padding:10px 16px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-weight:600;">Suggest Agenda Item (Login Required)</a></p>` : ''}
+      </div>`,
       entityType: 'Meeting',
       entityId: p.meetingId,
+    });
+  });
+
+  eventBus.on(DOMAIN_EVENTS.AGENDA_SUGGESTED, (p) =>
+    notifyUsers({
+      organizationId: p.organizationId,
+      userIds: p.recipientIds,
+      eventType: DOMAIN_EVENTS.AGENDA_SUGGESTED,
+      title: `Agenda Suggested: ${p.meetingCode || ''}`.trim(),
+      message: `${p.suggestedByName} suggested an agenda item for "${p.meetingTitle}": "${p.agendaTitle}". Review: ${p.reviewUrl}`,
+      html: `<div style="font-family:sans-serif;line-height:1.5;color:#0f172a;">
+        <h3 style="margin:0 0 8px;">New Agenda Suggestion — ${p.meetingCode}</h3>
+        <p><strong>${p.suggestedByName}</strong> suggested: <strong>${p.agendaTitle}</strong></p>
+        <p style="margin-top:12px;"><a href="${p.reviewUrl}" style="display:inline-block;padding:8px 14px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-weight:600;">Review &amp; Approve in PDCA</a></p>
+      </div>`,
+      entityType: 'Agenda',
+      entityId: p.agendaId,
     })
   );
 

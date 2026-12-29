@@ -2,6 +2,9 @@ const Meeting = require('../models/Meeting');
 const RecurrenceConfig = require('../models/RecurrenceConfig');
 const MeetingParticipant = require('../models/MeetingParticipant');
 const Agenda = require('../models/Agenda');
+const Department = require('../models/Department');
+const User = require('../models/User');
+const env = require('../config/environment');
 const { asyncHandler, AppError, parsePagination, buildPageMeta } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
@@ -15,12 +18,18 @@ function computeNextDate(date, frequency = 'WEEKLY', interval = 1) {
   return next;
 }
 
+function getPrimaryClientBase() {
+  const raw = env.clientUrl || 'https://operations.futureaceacademy.com';
+  return raw.split(',')[0].trim().replace(/\/+$/, '');
+}
+
 exports.listMeetings = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req.query);
   const filter = { organizationId: req.user.organizationId };
 
   if (req.query.status) filter.status = req.query.status;
   if (req.query.meetingType) filter.meetingType = req.query.meetingType;
+  if (req.query.meetingLevel) filter.meetingLevel = req.query.meetingLevel;
   if (req.query.departmentId) filter.departmentIds = req.query.departmentId;
   if (req.query.from || req.query.to) {
     filter.date = {};
@@ -34,13 +43,16 @@ exports.listMeetings = asyncHandler(async (req, res) => {
     filter.$or = [
       { ownerId: req.user._id },
       { _id: { $in: participantMeetingIds } },
-      ...(deptId ? [{ departmentIds: deptId }] : []),
+      ...(deptId
+        ? [{ departmentIds: deptId, meetingLevel: { $ne: 'DIRECTORS_MEETING' } }]
+        : []),
     ];
   }
 
   const [meetings, total] = await Promise.all([
     Meeting.find(filter)
       .populate('ownerId', 'name email designation')
+      .populate('defaultReviewerId', 'name email')
       .populate('departmentIds', 'name code')
       .sort({ date: -1 })
       .skip(skip)
@@ -54,17 +66,27 @@ exports.listMeetings = asyncHandler(async (req, res) => {
 exports.getMeetingById = asyncHandler(async (req, res) => {
   const meeting = await Meeting.findOne({ _id: req.params.id, organizationId: req.user.organizationId })
     .populate('ownerId', 'name email designation')
+    .populate('defaultReviewerId', 'name email designation')
     .populate('departmentIds', 'name code')
     .populate('recurrenceConfigId');
 
   if (!meeting) throw new AppError('Meeting not found', 404);
 
+  if (meeting.meetingLevel === 'DIRECTORS_MEETING' && req.userScope !== 'ORG' && !req.userPermissions.has('*')) {
+    const isParticipant = await MeetingParticipant.exists({ meetingId: meeting._id, userId: req.user._id });
+    if (!isParticipant && String(meeting.ownerId?._id || meeting.ownerId) !== String(req.user._id)) {
+      throw new AppError('Forbidden: Directors Meeting details are restricted to Admins and invited participants', 403);
+    }
+  }
+
   const [participants, agendas] = await Promise.all([
     MeetingParticipant.find({ meetingId: meeting._id }).populate('userId', 'name email designation employeeId departmentId'),
     Agenda.find({ meetingId: meeting._id })
       .populate('responsibleUserId', 'name email')
+      .populate('suggestedBy', 'name email')
+      .populate('reviewedBy', 'name email')
       .populate('departmentId', 'name code')
-      .sort({ order: 1 }),
+      .sort({ order: 1, createdAt: 1 }),
   ]);
 
   res.json({ success: true, meeting, participants, agendas });
@@ -72,11 +94,17 @@ exports.getMeetingById = asyncHandler(async (req, res) => {
 
 exports.createMeeting = asyncHandler(async (req, res) => {
   const {
-    title, description, meetingType, date, startTime, endTime, durationMinutes,
-    isRecurring, recurrence, departmentIds, participantIds, associatedObjectives, meetingProvider,
+    title, description, meetingType, meetingLevel, taskReviewPolicy, defaultReviewerId,
+    date, startTime, endTime, durationMinutes, isRecurring, recurrence,
+    departmentIds, participantIds, associatedObjectives, meetingProvider, initialAgendas,
   } = req.body;
 
   if (!title || !date) throw new AppError('Meeting title and date are required', 400);
+
+  const resolvedLevel = meetingLevel || 'DEPARTMENT_LEVEL';
+  if (resolvedLevel === 'DIRECTORS_MEETING' && req.userScope !== 'ORG' && !req.userPermissions.has('*')) {
+    throw new AppError('Only Admins can create a Directors Meeting', 403);
+  }
 
   let recurrenceConfigId = null;
   if (isRecurring && recurrence) {
@@ -102,6 +130,9 @@ exports.createMeeting = asyncHandler(async (req, res) => {
     title,
     description: description || '',
     meetingType: meetingType || 'WEEKLY_PDCA',
+    meetingLevel: resolvedLevel,
+    taskReviewPolicy: taskReviewPolicy || 'MEETING_OWNER',
+    defaultReviewerId: taskReviewPolicy === 'ASSIGN_REVIEWER' && defaultReviewerId ? defaultReviewerId : null,
     date: new Date(date),
     startTime: startTime || '10:00',
     endTime: endTime || '11:30',
@@ -124,25 +155,74 @@ exports.createMeeting = asyncHandler(async (req, res) => {
     }))
   );
 
+  // Optional initial agendas provided at creation time
+  const createdAgendas = [];
+  if (Array.isArray(initialAgendas) && initialAgendas.length > 0) {
+    let order = 0;
+    for (const a of initialAgendas) {
+      if (!a?.title?.trim()) continue;
+      order += 1;
+      const ag = await Agenda.create({
+        organizationId: req.user.organizationId,
+        meetingId: meeting._id,
+        title: a.title.trim(),
+        description: a.description || '',
+        pdcaStage: a.pdcaStage || 'CHECK',
+        priority: a.priority || 'MEDIUM',
+        expectedOutcome: a.expectedOutcome || '',
+        order,
+        suggestionStatus: 'APPROVED',
+      });
+      createdAgendas.push(ag);
+    }
+  }
+
+  // Determine notification & email recipients:
+  // Selected participants + Dept Heads of selected departments + (if non-ORG creator) Org Admins
+  const notifyIds = new Set(uniqueParticipants);
+  if (Array.isArray(departmentIds) && departmentIds.length > 0) {
+    const depts = await Department.find({ _id: { $in: departmentIds } }).select('headUserId').lean();
+    for (const d of depts) {
+      if (d.headUserId) notifyIds.add(String(d.headUserId));
+    }
+  }
+  if (req.userScope !== 'ORG') {
+    const admins = await User.find({
+      organizationId: req.user.organizationId,
+      isSystemAdmin: true,
+      status: 'ACTIVE',
+    })
+      .select('_id')
+      .lean();
+    for (const a of admins) notifyIds.add(String(a._id));
+  }
+
   await recordAudit({
     organizationId: req.user.organizationId,
     actorId: req.user._id,
     action: 'MEETING_CREATED',
     entityType: 'Meeting',
     entityId: meeting._id,
-    newValue: { meetingCode: meeting.meetingCode, title: meeting.title, date: meeting.date },
+    newValue: { meetingCode: meeting.meetingCode, title: meeting.title, date: meeting.date, meetingLevel: resolvedLevel },
   });
 
+  const suggestUrl = `${getPrimaryClientBase()}/meetings/${meeting._id}?tab=agendas&suggest=1`;
   eventBus.emit(DOMAIN_EVENTS.MEETING_SCHEDULED, {
     organizationId: req.user.organizationId,
     meetingId: meeting._id,
+    meetingCode: meeting.meetingCode,
     title: meeting.title,
+    meetingLevel: resolvedLevel,
     date: meeting.date,
-    participantIds: Array.from(uniqueParticipants),
+    startTime: meeting.startTime,
+    endTime: meeting.endTime,
+    agendas: createdAgendas.map((a) => ({ order: a.order, title: a.title, pdcaStage: a.pdcaStage, priority: a.priority })),
+    suggestUrl,
+    participantIds: Array.from(notifyIds),
     actorId: req.user._id,
   });
 
-  res.status(201).json({ success: true, meeting });
+  res.status(201).json({ success: true, meeting, agendas: createdAgendas });
 });
 
 exports.updateMeeting = asyncHandler(async (req, res) => {
@@ -151,7 +231,8 @@ exports.updateMeeting = asyncHandler(async (req, res) => {
   const oldValue = meeting.toObject();
 
   const updatable = [
-    'title', 'description', 'meetingType', 'date', 'startTime', 'endTime', 'durationMinutes',
+    'title', 'description', 'meetingType', 'meetingLevel', 'taskReviewPolicy', 'defaultReviewerId',
+    'date', 'startTime', 'endTime', 'durationMinutes',
     'departmentIds', 'associatedObjectives', 'status', 'meetingProvider', 'externalMeetingId', 'meetingJoinUrl', 'recordingUrl',
   ];
   for (const field of updatable) {

@@ -1,4 +1,5 @@
 const Decision = require('../models/Decision');
+const Meeting = require('../models/Meeting');
 const Task = require('../models/Task');
 const TaskCollaborator = require('../models/TaskCollaborator');
 const User = require('../models/User');
@@ -75,6 +76,7 @@ exports.generateTasksFromDecision = asyncHandler(async (req, res) => {
     throw new AppError('Provide at least one task definition in tasks[]', 400);
   }
 
+  const sourceMeeting = await Meeting.findById(decision.meetingId).select('taskReviewPolicy defaultReviewerId ownerId').lean();
   let taskCount = await Task.countDocuments({ organizationId: req.user.organizationId });
   const createdTasks = [];
 
@@ -86,6 +88,13 @@ exports.generateTasksFromDecision = asyncHandler(async (req, res) => {
       const ownerDoc = await User.findById(item.primaryOwnerId).select('departmentId').lean();
       resolvedDeptId = ownerDoc?.departmentId || null;
     }
+    const resolvedPolicy = item.reviewPolicy || sourceMeeting?.taskReviewPolicy || 'MEETING_OWNER';
+    const resolvedReviewerId =
+      item.reviewerId ||
+      (resolvedPolicy === 'ASSIGN_REVIEWER' && sourceMeeting?.defaultReviewerId
+        ? sourceMeeting.defaultReviewerId
+        : sourceMeeting?.ownerId || req.user._id);
+
     const created = await Task.create({
       organizationId: req.user.organizationId,
       taskCode,
@@ -97,7 +106,8 @@ exports.generateTasksFromDecision = asyncHandler(async (req, res) => {
       primaryOwnerId: item.primaryOwnerId,
       originalOwnerId: item.primaryOwnerId,
       departmentId: resolvedDeptId,
-      reviewerId: item.reviewerId || req.user._id,
+      reviewerId: resolvedReviewerId,
+      reviewPolicy: resolvedPolicy,
       startDate: item.startDate ? new Date(item.startDate) : new Date(),
       deadline: new Date(item.deadline),
       pdcaStage: item.pdcaStage || decision.pdcaStage || 'DO',

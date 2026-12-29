@@ -24,6 +24,11 @@ const taskSchema = new mongoose.Schema(
     expectedOutcome: { type: String, default: '' },
     completionCriteria: { type: String, default: '' },
     requireProof: { type: Boolean, default: false },
+    reviewPolicy: {
+      type: String,
+      enum: ['MEETING_OWNER', 'NO_REVIEW_SELF_SUBMIT', 'ASSIGN_REVIEWER'],
+      default: 'MEETING_OWNER',
+    },
     status: { type: String, enum: TASK_STATUSES, default: 'NOT_STARTED', index: true },
     progressPercent: { type: Number, min: 0, max: 100, default: 0 },
     submittedAt: { type: Date, default: null },

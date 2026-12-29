@@ -8,6 +8,18 @@ const meetingSchema = new mongoose.Schema(
     title: { type: String, required: true, trim: true },
     description: { type: String, default: '' },
     meetingType: { type: String, enum: MEETING_TYPES, default: 'WEEKLY_PDCA' },
+    meetingLevel: {
+      type: String,
+      enum: ['DIRECTORS_MEETING', 'DEPARTMENT_LEVEL', 'ORG_WIDE'],
+      default: 'DEPARTMENT_LEVEL',
+      index: true,
+    },
+    taskReviewPolicy: {
+      type: String,
+      enum: ['MEETING_OWNER', 'NO_REVIEW_SELF_SUBMIT', 'ASSIGN_REVIEWER'],
+      default: 'MEETING_OWNER',
+    },
+    defaultReviewerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     date: { type: Date, required: true, index: true },
     startTime: { type: String, default: '10:00' },
     endTime: { type: String, default: '11:30' },

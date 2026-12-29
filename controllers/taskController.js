@@ -289,20 +289,31 @@ exports.submitForReview = asyncHandler(async (req, res) => {
     }
   }
 
-  task.status = 'SUBMITTED_FOR_REVIEW';
+  const isSelfComplete = task.reviewPolicy === 'NO_REVIEW_SELF_SUBMIT';
+
   task.progressPercent = 100;
   task.submittedAt = new Date();
-  task.isVerifiedCompletion = false;
+  if (isSelfComplete) {
+    task.status = 'COMPLETED';
+    task.isVerifiedCompletion = true;
+    task.verifiedAt = new Date();
+    task.verifiedBy = req.user._id;
+  } else {
+    task.status = 'SUBMITTED_FOR_REVIEW';
+    task.isVerifiedCompletion = false;
+  }
   await task.save();
 
   const review = await TaskReview.create({
     organizationId: req.user.organizationId,
     taskId: task._id,
     submittedBy: req.user._id,
-    reviewerId: task.reviewerId,
+    reviewerId: isSelfComplete ? req.user._id : task.reviewerId,
+    reviewedAt: isSelfComplete ? new Date() : null,
     submissionNotes: req.body.submissionNotes || '',
+    comments: isSelfComplete ? 'Self-completed (No Review Required)' : '',
     evidenceAttachmentIds: req.body.evidenceAttachmentIds || [],
-    decision: 'PENDING',
+    decision: isSelfComplete ? 'APPROVED' : 'PENDING',
   });
 
   await TaskUpdate.create({
@@ -310,18 +321,29 @@ exports.submitForReview = asyncHandler(async (req, res) => {
     taskId: task._id,
     updatedBy: req.user._id,
     progressPercent: 100,
-    statusSnapshot: 'SUBMITTED_FOR_REVIEW',
-    comment: req.body.submissionNotes || 'Submitted for verification',
+    statusSnapshot: task.status,
+    comment: req.body.submissionNotes || (isSelfComplete ? 'Self-completed' : 'Submitted for verification'),
   });
 
-  eventBus.emit(DOMAIN_EVENTS.TASK_SUBMITTED_FOR_REVIEW, {
-    organizationId: req.user.organizationId,
-    taskId: task._id,
-    taskCode: task.taskCode,
-    title: task.title,
-    reviewerId: task.reviewerId,
-    submittedBy: req.user._id,
-  });
+  if (isSelfComplete) {
+    eventBus.emit(DOMAIN_EVENTS.TASK_VERIFIED, {
+      organizationId: req.user.organizationId,
+      taskId: task._id,
+      taskCode: task.taskCode,
+      title: task.title,
+      primaryOwnerId: task.primaryOwnerId,
+      actorId: req.user._id,
+    });
+  } else {
+    eventBus.emit(DOMAIN_EVENTS.TASK_SUBMITTED_FOR_REVIEW, {
+      organizationId: req.user.organizationId,
+      taskId: task._id,
+      taskCode: task.taskCode,
+      title: task.title,
+      reviewerId: task.reviewerId,
+      submittedBy: req.user._id,
+    });
+  }
 
   res.status(201).json({ success: true, task, review });
 });

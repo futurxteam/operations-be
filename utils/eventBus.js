@@ -7,6 +7,7 @@ const DOMAIN_EVENTS = {
   MEETING_SCHEDULED: 'meeting.scheduled',
   MEETING_UPDATED: 'meeting.updated',
   AGENDA_PUBLISHED: 'agenda.published',
+  AGENDA_SUGGESTED: 'agenda.suggested',
   MINUTES_SUBMITTED: 'minutes.submitted',
   MINUTES_APPROVED: 'minutes.approved',
   MINUTES_REJECTED: 'minutes.rejected',

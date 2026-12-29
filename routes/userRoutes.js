@@ -7,6 +7,7 @@ const { PERMISSIONS } = require('../utils/permissions');
 const router = express.Router();
 router.use(authenticate);
 
+router.get('/lms-faculty-lookup', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE), userController.lookupLmsFaculty);
 router.get('/', userController.listUsers);
 router.post('/', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE), userController.createUser);
 router.put('/:id', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE), userController.updateUser);

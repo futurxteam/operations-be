@@ -26,4 +26,8 @@ module.exports = {
     apiKey: process.env.CLOUDINARY_API_KEY || '',
     apiSecret: process.env.CLOUDINARY_API_SECRET || '',
   },
+  lms: {
+    apiBaseUrl: process.env.LMS_API_BASE_URL || process.env.FA_LMS_API_URL || '',
+    serviceKey: process.env.LMS_SERVICE_KEY || process.env.FA_LMS_API_KEY || process.env.FA_INTEGRATION_API_KEY || '',
+  },
 };

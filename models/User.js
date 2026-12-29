@@ -12,6 +12,13 @@ const userSchema = new mongoose.Schema(
     reportingManagerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     roleIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Role' }],
     status: { type: String, enum: ['ACTIVE', 'INACTIVE', 'TRANSFERRED'], default: 'ACTIVE' },
+    employeeType: { type: String, enum: ['STAFF', 'FACULTY'], default: 'STAFF' },
+    lmsLink: {
+      linked: { type: Boolean, default: false },
+      lmsFacultyId: { type: String, default: null },
+      lmsEmail: { type: String, default: null },
+      syncedAt: { type: Date, default: null },
+    },
     isSystemAdmin: { type: Boolean, default: false },
     resetToken: { type: String, default: null },
     resetTokenExpiresAt: { type: Date, default: null },
