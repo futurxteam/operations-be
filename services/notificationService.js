@@ -5,6 +5,20 @@ const User = require('../models/User');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
 const { sendEmail } = require('./emailService');
 
+const EVENT_TO_EMAIL_TRIGGER = {
+  [DOMAIN_EVENTS.MEETING_SCHEDULED]: 'meetingScheduled',
+  [DOMAIN_EVENTS.DECISION_CREATED]: 'decisionCreated',
+  [DOMAIN_EVENTS.MINUTES_APPROVED]: 'minutesApproved',
+  [DOMAIN_EVENTS.TASK_ASSIGNED]: 'taskAssigned',
+  [DOMAIN_EVENTS.TASK_REASSIGNED]: 'taskAssigned',
+  [DOMAIN_EVENTS.TASK_DEADLINE_APPROACHING]: 'deadlineReminders',
+  [DOMAIN_EVENTS.TASK_OVERDUE]: 'deadlineReminders',
+  [DOMAIN_EVENTS.TASK_SUBMITTED_FOR_REVIEW]: 'taskSubmitted',
+  [DOMAIN_EVENTS.TASK_VERIFIED]: 'taskVerified',
+  [DOMAIN_EVENTS.TASK_REJECTED]: 'taskVerified',
+  [DOMAIN_EVENTS.EMPLOYEE_HANDOVER_COMPLETED]: 'handoverCompleted',
+};
+
 async function notifyUsers({ organizationId, userIds, eventType, title, message, entityType, entityId }) {
   const uniqueIds = [...new Set((userIds || []).filter(Boolean).map(String))];
   if (!uniqueIds.length) return;
@@ -32,6 +46,7 @@ async function notifyUsers({ organizationId, userIds, eventType, title, message,
       if (user?.email) {
         await sendEmail({
           organizationId,
+          triggerKey: EVENT_TO_EMAIL_TRIGGER[eventType] || null,
           to: user.email,
           subject: `[PDCA] ${title}`,
           text: message,

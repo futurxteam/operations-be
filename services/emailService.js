@@ -2,58 +2,44 @@ const nodemailer = require('nodemailer');
 const env = require('../config/environment');
 const Organization = require('../models/Organization');
 
-async function resolveMailer(organizationId = null) {
-  let cfg = null;
-  if (organizationId) {
-    const org = await Organization.findById(organizationId).select('settings.emailConfig').lean();
-    const ec = org?.settings?.emailConfig;
-    const hasSavedConfig = Boolean(ec && (ec.host || ec.user || ec.fromEmail));
-    if (ec && ec.enabled === false && hasSavedConfig) {
-      return { transporter: null, from: env.smtp.from, disabled: true };
-    }
-    if (ec?.enabled && ec.host && ec.user && ec.pass) {
-      cfg = {
-        host: ec.host,
-        port: Number(ec.port) || 587,
-        secure: Boolean(ec.secure) || Number(ec.port) === 465,
-        user: ec.user,
-        pass: ec.pass,
-        from: ec.fromEmail ? `${ec.fromName || 'PDCA'} <${ec.fromEmail}>` : ec.user,
-      };
-    }
-  }
+let cachedTransporter = null;
 
-  if (!cfg && env.smtp.host && env.smtp.user) {
-    cfg = {
+function getEnvTransporter() {
+  if (cachedTransporter) return cachedTransporter;
+  if (env.smtp.host && env.smtp.user && env.smtp.pass) {
+    cachedTransporter = nodemailer.createTransport({
       host: env.smtp.host,
       port: env.smtp.port,
       secure: env.smtp.port === 465,
-      user: env.smtp.user,
-      pass: env.smtp.pass,
-      from: env.smtp.from || env.smtp.user,
-    };
+      auth: { user: env.smtp.user, pass: env.smtp.pass },
+    });
   }
-
-  if (!cfg) return { transporter: null, from: env.smtp.from };
-
-  const transporter = nodemailer.createTransport({
-    host: cfg.host,
-    port: cfg.port,
-    secure: cfg.secure,
-    auth: { user: cfg.user, pass: cfg.pass },
-  });
-
-  return { transporter, from: cfg.from };
+  return cachedTransporter;
 }
 
-async function sendEmail({ organizationId = null, to, subject, text, html }) {
-  const { transporter, from } = await resolveMailer(organizationId);
+async function isEmailAllowed(organizationId, triggerKey = null) {
+  if (!organizationId) return true;
+  const org = await Organization.findById(organizationId).select('settings.emailConfig').lean();
+  const ec = org?.settings?.emailConfig;
+  if (ec && ec.enabled === false) return false;
+  if (triggerKey && ec?.triggers && ec.triggers[triggerKey] === false) return false;
+  return true;
+}
+
+async function sendEmail({ organizationId = null, triggerKey = null, to, subject, text, html }) {
+  const allowed = await isEmailAllowed(organizationId, triggerKey);
+  if (!allowed) {
+    return { delivered: false, mode: 'disabled' };
+  }
+
+  const transporter = getEnvTransporter();
   if (!transporter) {
     console.log(`[Email Stub] To: ${to} | Subject: ${subject} | ${text}`);
     return { delivered: false, mode: 'console' };
   }
+
   const info = await transporter.sendMail({
-    from,
+    from: env.smtp.from || env.smtp.user,
     to,
     subject,
     text,

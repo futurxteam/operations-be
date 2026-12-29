@@ -50,7 +50,10 @@ exports.updateCurrentOrganization = asyncHandler(async (req, res) => {
       emailConfig: {
         ...existingEmail,
         ...incomingEmail,
-        pass: incomingEmail.pass && incomingEmail.pass !== '********' ? incomingEmail.pass : existingEmail.pass || '',
+        triggers: {
+          ...(existingEmail.triggers || {}),
+          ...(incomingEmail.triggers || {}),
+        },
       },
     };
   }
