@@ -1,11 +1,30 @@
 const Organization = require('../models/Organization');
 const { asyncHandler, AppError } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
+const { sendEmail } = require('../services/emailService');
 
 exports.getCurrentOrganization = asyncHandler(async (req, res) => {
   const org = await Organization.findById(req.user.organizationId);
   if (!org) throw new AppError('Organization not found', 404);
   res.json({ success: true, organization: org });
+});
+
+exports.sendTestEmail = asyncHandler(async (req, res) => {
+  const to = (req.body.to || req.user.email || '').trim();
+  if (!to) throw new AppError('Recipient email is required', 400);
+
+  const result = await sendEmail({
+    organizationId: req.user.organizationId,
+    to,
+    subject: 'PDCA Email Configuration Test',
+    text: 'Your PDCA SMTP email configuration is working! Meeting schedules, decisions, deadline reminders, and task verification emails will be delivered here.',
+  });
+
+  if (!result.delivered) {
+    throw new AppError('SMTP is not enabled or missing credentials. Save valid SMTP settings first.', 400);
+  }
+
+  res.json({ success: true, message: `Test email sent to ${to}` });
 });
 
 exports.updateCurrentOrganization = asyncHandler(async (req, res) => {
@@ -18,12 +37,20 @@ exports.updateCurrentOrganization = asyncHandler(async (req, res) => {
   if (industry !== undefined) org.industry = industry;
   if (timezone !== undefined) org.timezone = timezone;
   if (settings) {
+    const existingSettings = org.settings.toObject();
+    const incomingEmail = settings.emailConfig || {};
+    const existingEmail = existingSettings.emailConfig || {};
     org.settings = {
-      ...org.settings.toObject(),
+      ...existingSettings,
       ...settings,
       eisenhowerTargets: {
-        ...org.settings.eisenhowerTargets.toObject(),
+        ...existingSettings.eisenhowerTargets,
         ...(settings.eisenhowerTargets || {}),
+      },
+      emailConfig: {
+        ...existingEmail,
+        ...incomingEmail,
+        pass: incomingEmail.pass && incomingEmail.pass !== '********' ? incomingEmail.pass : existingEmail.pass || '',
       },
     };
   }
@@ -40,4 +67,22 @@ exports.updateCurrentOrganization = asyncHandler(async (req, res) => {
   });
 
   res.json({ success: true, organization: org });
+});
+
+exports.sendTestEmail = asyncHandler(async (req, res) => {
+  const to = (req.body.to || req.user.email || '').trim();
+  if (!to) throw new AppError('Recipient email is required', 400);
+
+  const result = await sendEmail({
+    organizationId: req.user.organizationId,
+    to,
+    subject: 'PDCA Email Configuration Test',
+    text: 'Your PDCA SMTP email configuration is working! Meeting schedules, decisions, deadline reminders, and task verification emails will be delivered here.',
+  });
+
+  if (!result.delivered) {
+    throw new AppError('SMTP is not enabled or missing credentials. Save valid SMTP settings first.', 400);
+  }
+
+  res.json({ success: true, message: `Test email sent to ${to}` });
 });

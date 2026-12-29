@@ -2,7 +2,7 @@ const Meeting = require('../models/Meeting');
 const RecurrenceConfig = require('../models/RecurrenceConfig');
 const MeetingParticipant = require('../models/MeetingParticipant');
 const Agenda = require('../models/Agenda');
-const { asyncHandler, AppError, parsePagination } = require('../utils/httpUtils');
+const { asyncHandler, AppError, parsePagination, buildPageMeta } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
 
@@ -48,7 +48,7 @@ exports.listMeetings = asyncHandler(async (req, res) => {
     Meeting.countDocuments(filter),
   ]);
 
-  res.json({ success: true, meetings, total, page, limit });
+  res.json({ success: true, meetings, ...buildPageMeta(total, page, limit) });
 });
 
 exports.getMeetingById = asyncHandler(async (req, res) => {

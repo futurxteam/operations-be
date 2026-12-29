@@ -9,5 +9,6 @@ router.use(authenticate);
 
 router.get('/current', organizationController.getCurrentOrganization);
 router.put('/current', requirePermission(PERMISSIONS.ORG_MANAGE), organizationController.updateCurrentOrganization);
+router.post('/test-email', requirePermission(PERMISSIONS.ORG_MANAGE), organizationController.sendTestEmail);
 
 module.exports = router;

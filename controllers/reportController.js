@@ -2,7 +2,7 @@ const ExcelJS = require('exceljs');
 const PDFDocument = require('pdfkit');
 const Task = require('../models/Task');
 const Meeting = require('../models/Meeting');
-const { asyncHandler } = require('../utils/httpUtils');
+const { asyncHandler, parsePagination, buildPageMeta } = require('../utils/httpUtils');
 
 async function fetchReportRows(req) {
   const filter = { organizationId: req.user.organizationId };
@@ -23,9 +23,30 @@ async function fetchReportRows(req) {
 }
 
 exports.getTaskReport = asyncHandler(async (req, res) => {
-  const tasks = await fetchReportRows(req);
-  const meetingsCount = await Meeting.countDocuments({ organizationId: req.user.organizationId });
-  res.json({ success: true, total: tasks.length, meetingsCount, tasks });
+  const { page, limit, skip } = parsePagination(req.query);
+  const filter = { organizationId: req.user.organizationId };
+  if (req.query.departmentId) filter.departmentId = req.query.departmentId;
+  if (req.query.pdcaStage) filter.pdcaStage = req.query.pdcaStage;
+  if (req.query.eisenhowerQuadrant) filter.eisenhowerQuadrant = req.query.eisenhowerQuadrant;
+  if (req.query.status) filter.status = req.query.status;
+  if (req.query.overdue === 'true') {
+    filter.deadline = { $lt: new Date() };
+    filter.status = { $ne: 'COMPLETED' };
+  }
+
+  const [tasks, total, meetingsCount] = await Promise.all([
+    Task.find(filter)
+      .populate('primaryOwnerId', 'name email')
+      .populate('departmentId', 'name code')
+      .populate('sourceMeetingId', 'meetingCode title')
+      .sort({ deadline: 1 })
+      .skip(skip)
+      .limit(limit),
+    Task.countDocuments(filter),
+    Meeting.countDocuments({ organizationId: req.user.organizationId }),
+  ]);
+
+  res.json({ success: true, ...buildPageMeta(total, page, limit), meetingsCount, tasks });
 });
 
 exports.exportReport = asyncHandler(async (req, res) => {

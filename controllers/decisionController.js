@@ -53,6 +53,9 @@ exports.createDecision = asyncHandler(async (req, res) => {
   eventBus.emit(DOMAIN_EVENTS.DECISION_CREATED, {
     organizationId: req.user.organizationId,
     decisionId: decision._id,
+    decisionCode: decision.decisionCode,
+    title: decision.title,
+    ownerId: decision.ownerId,
     meetingId,
     actorId: req.user._id,
   });
@@ -102,6 +105,7 @@ exports.generateTasksFromDecision = asyncHandler(async (req, res) => {
       taskCategory: item.taskCategory || 'OPERATIONAL',
       expectedOutcome: item.expectedOutcome || '',
       completionCriteria: item.completionCriteria || '',
+      requireProof: Boolean(item.requireProof),
       createdBy: req.user._id,
     });
 

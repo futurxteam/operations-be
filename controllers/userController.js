@@ -1,6 +1,6 @@
 const bcrypt = require('bcryptjs');
 const User = require('../models/User');
-const { asyncHandler, AppError, parsePagination } = require('../utils/httpUtils');
+const { asyncHandler, AppError, parsePagination, buildPageMeta } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
 
@@ -26,7 +26,7 @@ exports.listUsers = asyncHandler(async (req, res) => {
     User.countDocuments(filter),
   ]);
 
-  res.json({ success: true, users, total, page, limit });
+  res.json({ success: true, users, ...buildPageMeta(total, page, limit) });
 });
 
 exports.createUser = asyncHandler(async (req, res) => {

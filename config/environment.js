@@ -3,6 +3,9 @@ const path = require('path');
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
+const emailUser = process.env.SMTP_USER || process.env.EMAIL_USER || '';
+const emailPass = process.env.SMTP_PASS || process.env.EMAIL_PASS || '';
+
 module.exports = {
   port: Number(process.env.PORT) || 5005,
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -12,10 +15,15 @@ module.exports = {
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
   uploadDir: process.env.UPLOAD_DIR || 'uploads',
   smtp: {
-    host: process.env.SMTP_HOST || '',
+    host: process.env.SMTP_HOST || (emailUser ? 'smtp.gmail.com' : ''),
     port: Number(process.env.SMTP_PORT) || 587,
-    user: process.env.SMTP_USER || '',
-    pass: process.env.SMTP_PASS || '',
-    from: process.env.SMTP_FROM || 'noreply@pdca-platform.local',
+    user: emailUser,
+    pass: emailPass,
+    from: process.env.SMTP_FROM || emailUser || 'noreply@pdca-platform.local',
+  },
+  cloudinary: {
+    cloudName: process.env.CLOUDINARY_CLOUD_NAME || '',
+    apiKey: process.env.CLOUDINARY_API_KEY || '',
+    apiSecret: process.env.CLOUDINARY_API_SECRET || '',
   },
 };

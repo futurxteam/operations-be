@@ -1,6 +1,6 @@
 const Role = require('../models/Role');
 const { ALL_PERMISSION_KEYS } = require('../utils/permissions');
-const { asyncHandler, AppError } = require('../utils/httpUtils');
+const { asyncHandler, AppError, parsePagination, buildPageMeta } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 
 exports.listPermissions = asyncHandler(async (req, res) => {
@@ -8,8 +8,13 @@ exports.listPermissions = asyncHandler(async (req, res) => {
 });
 
 exports.listRoles = asyncHandler(async (req, res) => {
-  const roles = await Role.find({ organizationId: req.user.organizationId }).sort({ name: 1 });
-  res.json({ success: true, roles });
+  const { page, limit, skip } = parsePagination(req.query);
+  const filter = { organizationId: req.user.organizationId };
+  const [roles, total] = await Promise.all([
+    Role.find(filter).sort({ name: 1 }).skip(skip).limit(limit),
+    Role.countDocuments(filter),
+  ]);
+  res.json({ success: true, roles, ...buildPageMeta(total, page, limit) });
 });
 
 exports.createRole = asyncHandler(async (req, res) => {

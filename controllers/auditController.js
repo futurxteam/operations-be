@@ -1,5 +1,5 @@
 const AuditLog = require('../models/AuditLog');
-const { asyncHandler, parsePagination } = require('../utils/httpUtils');
+const { asyncHandler, parsePagination, buildPageMeta } = require('../utils/httpUtils');
 
 exports.listAuditLogs = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req.query);
@@ -17,5 +17,5 @@ exports.listAuditLogs = asyncHandler(async (req, res) => {
     AuditLog.countDocuments(filter),
   ]);
 
-  res.json({ success: true, logs, total, page, limit });
+  res.json({ success: true, logs, ...buildPageMeta(total, page, limit) });
 });

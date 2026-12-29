@@ -5,7 +5,7 @@ const TaskUpdate = require('../models/TaskUpdate');
 const TaskReview = require('../models/TaskReview');
 const Attachment = require('../models/Attachment');
 const { PERMISSIONS } = require('../utils/permissions');
-const { asyncHandler, AppError, parsePagination } = require('../utils/httpUtils');
+const { asyncHandler, AppError, parsePagination, buildPageMeta } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
 
@@ -58,11 +58,32 @@ exports.listTasks = asyncHandler(async (req, res) => {
       .populate('sourceMeetingId', 'title meetingCode date')
       .sort({ deadline: 1, createdAt: -1 })
       .skip(skip)
-      .limit(limit),
+      .limit(limit)
+      .lean(),
     Task.countDocuments(filter),
   ]);
 
-  res.json({ success: true, tasks, total, page, limit });
+  if (req.query.includeAttachments === 'true' && tasks.length > 0) {
+    const taskIds = tasks.map((t) => t._id);
+    const allAttachments = await Attachment.find({
+      entityType: { $in: ['TASK', 'TASK_REVIEW', 'TASK_UPDATE'] },
+      entityId: { $in: taskIds },
+    })
+      .select('entityId fileName fileUrl mimeType createdAt')
+      .sort({ createdAt: -1 })
+      .lean();
+    const byTask = new Map();
+    for (const att of allAttachments) {
+      const k = String(att.entityId);
+      if (!byTask.has(k)) byTask.set(k, []);
+      byTask.get(k).push(att);
+    }
+    for (const t of tasks) {
+      t.evidenceAttachments = byTask.get(String(t._id)) || [];
+    }
+  }
+
+  res.json({ success: true, tasks, ...buildPageMeta(total, page, limit) });
 });
 
 exports.getTaskById = asyncHandler(async (req, res) => {
@@ -94,7 +115,7 @@ exports.createTask = asyncHandler(async (req, res) => {
   const {
     title, description, sourceType, sourceMeetingId, sourceDecisionId, parentTaskId,
     primaryOwnerId, collaboratorIds, departmentId, reviewerId, startDate, deadline,
-    pdcaStage, eisenhowerQuadrant, taskCategory, expectedOutcome, completionCriteria,
+    pdcaStage, eisenhowerQuadrant, taskCategory, expectedOutcome, completionCriteria, requireProof,
   } = req.body;
 
   if (!title || !primaryOwnerId || !deadline) {
@@ -124,6 +145,7 @@ exports.createTask = asyncHandler(async (req, res) => {
     taskCategory: taskCategory || 'OPERATIONAL',
     expectedOutcome: expectedOutcome || '',
     completionCriteria: completionCriteria || '',
+    requireProof: Boolean(requireProof),
     createdBy: req.user._id,
   });
 
@@ -162,7 +184,7 @@ exports.updateTask = asyncHandler(async (req, res) => {
 
   const fields = [
     'title', 'description', 'departmentId', 'reviewerId', 'startDate', 'deadline',
-    'pdcaStage', 'eisenhowerQuadrant', 'taskCategory', 'expectedOutcome', 'completionCriteria',
+    'pdcaStage', 'eisenhowerQuadrant', 'taskCategory', 'expectedOutcome', 'completionCriteria', 'requireProof',
   ];
 
   if (req.body.eisenhowerQuadrant && req.body.eisenhowerQuadrant !== task.eisenhowerQuadrant) {
@@ -255,6 +277,17 @@ exports.addTaskUpdate = asyncHandler(async (req, res) => {
 exports.submitForReview = asyncHandler(async (req, res) => {
   const task = await Task.findOne({ _id: req.params.id, organizationId: req.user.organizationId });
   if (!task) throw new AppError('Task not found', 404);
+
+  const evidenceIds = Array.isArray(req.body.evidenceAttachmentIds) ? req.body.evidenceAttachmentIds : [];
+  if (task.requireProof && evidenceIds.length === 0) {
+    const existingCount = await Attachment.countDocuments({
+      entityType: { $in: ['TASK', 'TASK_REVIEW'] },
+      entityId: task._id,
+    });
+    if (existingCount === 0) {
+      throw new AppError('Proof file upload is required by Admin before submitting this task for review.', 400);
+    }
+  }
 
   task.status = 'SUBMITTED_FOR_REVIEW';
   task.progressPercent = 100;

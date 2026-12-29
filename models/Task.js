@@ -23,6 +23,7 @@ const taskSchema = new mongoose.Schema(
     taskCategory: { type: String, enum: ['OPERATIONAL', 'COMPLIANCE', 'CORRECTIVE', 'PREVENTIVE', 'IMPROVEMENT'], default: 'OPERATIONAL' },
     expectedOutcome: { type: String, default: '' },
     completionCriteria: { type: String, default: '' },
+    requireProof: { type: Boolean, default: false },
     status: { type: String, enum: TASK_STATUSES, default: 'NOT_STARTED', index: true },
     progressPercent: { type: Number, min: 0, max: 100, default: 0 },
     submittedAt: { type: Date, default: null },

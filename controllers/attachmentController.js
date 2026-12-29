@@ -1,4 +1,5 @@
 const Attachment = require('../models/Attachment');
+const { isCloudinaryConfigured, uploadBufferToCloudinary } = require('../config/storage');
 const { asyncHandler, AppError } = require('../utils/httpUtils');
 
 exports.listAttachments = asyncHandler(async (req, res) => {
@@ -17,10 +18,18 @@ exports.uploadAttachment = asyncHandler(async (req, res) => {
   const { entityType, entityId } = req.body;
   if (!entityType || !entityId) throw new AppError('entityType and entityId are required', 400);
 
+  let fileUrl = '';
+  if (isCloudinaryConfigured && req.file.buffer) {
+    const result = await uploadBufferToCloudinary(req.file.buffer, req.file.originalname);
+    fileUrl = result.secure_url;
+  } else {
+    fileUrl = `/uploads/${req.file.filename}`;
+  }
+
   const attachment = await Attachment.create({
     organizationId: req.user.organizationId,
     fileName: req.file.originalname,
-    fileUrl: `/uploads/${req.file.filename}`,
+    fileUrl,
     mimeType: req.file.mimetype,
     size: req.file.size,
     entityType,

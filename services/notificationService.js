@@ -1,5 +1,6 @@
 const Notification = require('../models/Notification');
 const NotificationPreference = require('../models/NotificationPreference');
+const MeetingParticipant = require('../models/MeetingParticipant');
 const User = require('../models/User');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
 const { sendEmail } = require('./emailService');
@@ -29,7 +30,12 @@ async function notifyUsers({ organizationId, userIds, eventType, title, message,
     if (emailOn) {
       const user = await User.findById(userId).select('email');
       if (user?.email) {
-        await sendEmail({ to: user.email, subject: `[Weekly PDCA] ${title}`, text: message }).catch(() => {});
+        await sendEmail({
+          organizationId,
+          to: user.email,
+          subject: `[PDCA] ${title}`,
+          text: message,
+        }).catch(() => {});
       }
     }
   }
@@ -59,6 +65,19 @@ function registerNotificationListeners() {
       entityId: p.minuteId,
     })
   );
+
+  eventBus.on(DOMAIN_EVENTS.DECISION_CREATED, async (p) => {
+    const participantIds = await MeetingParticipant.distinct('userId', { meetingId: p.meetingId });
+    return notifyUsers({
+      organizationId: p.organizationId,
+      userIds: [...participantIds.map(String), p.ownerId].filter(Boolean),
+      eventType: DOMAIN_EVENTS.DECISION_CREATED,
+      title: `New Meeting Decision: ${p.decisionCode || ''}`.trim(),
+      message: `Decision "${p.title || 'New decision'}" was recorded in your meeting.`,
+      entityType: 'Decision',
+      entityId: p.decisionId,
+    });
+  });
 
   eventBus.on(DOMAIN_EVENTS.TASK_ASSIGNED, (p) =>
     notifyUsers({

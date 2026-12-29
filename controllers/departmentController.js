@@ -1,18 +1,24 @@
 const Department = require('../models/Department');
 const User = require('../models/User');
 const { PERMISSIONS } = require('../utils/permissions');
-const { asyncHandler, AppError } = require('../utils/httpUtils');
+const { asyncHandler, AppError, parsePagination, buildPageMeta } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 
 exports.listDepartments = asyncHandler(async (req, res) => {
+  const { page, limit, skip } = parsePagination(req.query);
   const filter = { organizationId: req.user.organizationId };
   if (req.userScope === 'DEPARTMENT' && req.user.departmentId && !req.userPermissions.has(PERMISSIONS.DEPARTMENT_VIEW_ALL)) {
     filter._id = req.user.departmentId._id || req.user.departmentId;
   }
-  const departments = await Department.find(filter)
-    .populate('headUserId', 'name email designation employeeId')
-    .sort({ name: 1 });
-  res.json({ success: true, departments });
+  const [departments, total] = await Promise.all([
+    Department.find(filter)
+      .populate('headUserId', 'name email designation employeeId')
+      .sort({ name: 1 })
+      .skip(skip)
+      .limit(limit),
+    Department.countDocuments(filter),
+  ]);
+  res.json({ success: true, departments, ...buildPageMeta(total, page, limit) });
 });
 
 exports.createDepartment = asyncHandler(async (req, res) => {

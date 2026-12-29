@@ -3,17 +3,24 @@ const Task = require('../models/Task');
 const TaskUpdate = require('../models/TaskUpdate');
 const Meeting = require('../models/Meeting');
 const User = require('../models/User');
-const { asyncHandler, AppError } = require('../utils/httpUtils');
+const { asyncHandler, AppError, parsePagination, buildPageMeta } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
 
 exports.listHandovers = asyncHandler(async (req, res) => {
-  const handovers = await Handover.find({ organizationId: req.user.organizationId })
-    .populate('fromUserId', 'name email employeeId')
-    .populate('toUserId', 'name email employeeId')
-    .populate('initiatedBy', 'name email')
-    .sort({ createdAt: -1 });
-  res.json({ success: true, handovers });
+  const { page, limit, skip } = parsePagination(req.query);
+  const filter = { organizationId: req.user.organizationId };
+  const [handovers, total] = await Promise.all([
+    Handover.find(filter)
+      .populate('fromUserId', 'name email employeeId')
+      .populate('toUserId', 'name email employeeId')
+      .populate('initiatedBy', 'name email')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit),
+    Handover.countDocuments(filter),
+  ]);
+  res.json({ success: true, handovers, ...buildPageMeta(total, page, limit) });
 });
 
 exports.previewHandover = asyncHandler(async (req, res) => {
