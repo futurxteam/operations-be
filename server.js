@@ -30,8 +30,10 @@ const app = express();
 
 const allowedOrigins = new Set([
   'https://operations-jade-two.vercel.app',
-  'https://operation.futureaceacademy.com',
-  'http://operation.futureaceacademy.com',
+  'https://operations.futureaceacademy.com',
+  'http://operations.futureaceacademy.com',
+  'https://operations.futureaceacademy.com',
+  'http://operations.futureaceacademy.com',
   'http://localhost:5173',
   ...(env.clientUrl ? env.clientUrl.split(',').map((s) => s.trim()).filter(Boolean) : []),
 ]);
