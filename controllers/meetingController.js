@@ -42,12 +42,12 @@ exports.listMeetings = asyncHandler(async (req, res) => {
 
   if (req.userScope !== 'ORG' && !req.userPermissions.has('*')) {
     const participantMeetingIds = await MeetingParticipant.distinct('meetingId', { userId: req.user._id });
-    const deptId = req.user.departmentId?._id || req.user.departmentId;
     filter.$or = [
       { ownerId: req.user._id },
       { _id: { $in: participantMeetingIds } },
-      ...(deptId
-        ? [{ departmentIds: deptId, meetingLevel: { $ne: 'DIRECTORS_MEETING' } }]
+      { meetingLevel: 'ORG_WIDE' },
+      ...(req.userScope === 'DEPARTMENT' && req.userDepartmentIds?.length
+        ? [{ departmentIds: { $in: req.userDepartmentIds }, meetingLevel: { $ne: 'DIRECTORS_MEETING' } }]
         : []),
     ];
   }

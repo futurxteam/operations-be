@@ -1,4 +1,5 @@
 const Meeting = require('../models/Meeting');
+const MeetingParticipant = require('../models/MeetingParticipant');
 const Task = require('../models/Task');
 const TaskCollaborator = require('../models/TaskCollaborator');
 const Department = require('../models/Department');
@@ -42,24 +43,65 @@ exports.getOrganizationDashboard = asyncHandler(async (req, res) => {
   const orgId = req.user.organizationId;
   const now = new Date();
 
-  const upcomingFilter = { organizationId: orgId, status: 'SCHEDULED', date: { $gte: now } };
-  if (req.userScope !== 'ORG' && !req.userPermissions.has('*')) {
-    upcomingFilter.meetingLevel = { $ne: 'DIRECTORS_MEETING' };
+  const isOrgLevel = req.userScope === 'ORG' || req.userPermissions.has('*');
+  const isAdmin = req.userPermissions.has('*') || req.userPermissions.has('audit.view') || req.userScope === 'ORG';
+  const canViewAllDepts = req.userPermissions.has('*') || req.userPermissions.has('department.view_all') || req.userScope === 'ORG';
+  const deptFilter = { organizationId: orgId, isActive: true };
+  if (!canViewAllDepts) {
+    if (req.userScope === 'DEPARTMENT' && req.userDepartmentIds?.length) {
+      deptFilter._id = { $in: req.userDepartmentIds };
+    } else {
+      deptFilter._id = { $in: [] };
+    }
   }
 
+  const baseMeetingFilter = { organizationId: orgId };
+  const baseTaskFilter = { organizationId: orgId };
+
+  if (!isOrgLevel) {
+    const [participantMeetingIds, collabTaskIds] = await Promise.all([
+      MeetingParticipant.distinct('meetingId', { userId: req.user._id }),
+      TaskCollaborator.distinct('taskId', { userId: req.user._id }),
+    ]);
+
+    baseMeetingFilter.$or = [
+      { ownerId: req.user._id },
+      { _id: { $in: participantMeetingIds } },
+      { meetingLevel: 'ORG_WIDE' },
+      ...(req.userScope === 'DEPARTMENT' && req.userDepartmentIds?.length
+        ? [{ departmentIds: { $in: req.userDepartmentIds }, meetingLevel: { $ne: 'DIRECTORS_MEETING' } }]
+        : []),
+    ];
+
+    if (req.userScope === 'DEPARTMENT' && req.userDepartmentIds?.length) {
+      baseTaskFilter.$or = [
+        { departmentId: { $in: req.userDepartmentIds } },
+        { primaryOwnerId: req.user._id },
+        { reviewerId: req.user._id },
+        { _id: { $in: collabTaskIds } },
+      ];
+    } else {
+      baseTaskFilter.$or = [
+        { primaryOwnerId: req.user._id },
+        { reviewerId: req.user._id },
+        { _id: { $in: collabTaskIds } },
+      ];
+    }
+  }
+
+  const upcomingFilter = { ...baseMeetingFilter, status: 'SCHEDULED', date: { $gte: now } };
+
   const [totalMeetings, upcomingMeetings, tasks, departments, recentActivities] = await Promise.all([
-    Meeting.countDocuments(
-      req.userScope !== 'ORG' && !req.userPermissions.has('*')
-        ? { organizationId: orgId, meetingLevel: { $ne: 'DIRECTORS_MEETING' } }
-        : { organizationId: orgId }
-    ),
+    Meeting.countDocuments(baseMeetingFilter),
     Meeting.find(upcomingFilter)
       .sort({ date: 1 })
       .limit(5)
       .populate('ownerId', 'name'),
-    Task.find({ organizationId: orgId }).populate('departmentId', 'name code'),
-    Department.find({ organizationId: orgId, isActive: true }).select('name code'),
-    AuditLog.find({ organizationId: orgId }).sort({ createdAt: -1 }).limit(12).populate('actorId', 'name email'),
+    Task.find(baseTaskFilter).populate('departmentId', 'name code'),
+    Department.find(deptFilter).select('name code'),
+    isAdmin
+      ? AuditLog.find({ organizationId: orgId }).sort({ createdAt: -1 }).limit(12).populate('actorId', 'name email')
+      : Promise.resolve([]),
   ]);
 
   const stats = aggregateTasks(tasks);

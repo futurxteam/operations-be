@@ -276,6 +276,9 @@ exports.addTaskUpdate = asyncHandler(async (req, res) => {
 exports.submitForReview = asyncHandler(async (req, res) => {
   const task = await Task.findOne({ _id: req.params.id, organizationId: req.user.organizationId });
   if (!task) throw new AppError('Task not found', 404);
+  if (Number(task.progressPercent || 0) < 100) {
+    throw new AppError('Task progress must be 100% before submitting for review.', 400);
+  }
 
   const evidenceIds = Array.isArray(req.body.evidenceAttachmentIds) ? req.body.evidenceAttachmentIds : [];
   if (task.requireProof && evidenceIds.length === 0) {

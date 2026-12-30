@@ -7,9 +7,31 @@ const { asyncHandler, AppError, parsePagination, buildPageMeta } = require('../u
 const { recordAudit } = require('../services/auditService');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
 
+function isOrgAdmin(req) {
+  return req.userScope === 'ORG' || req.userPermissions.has('*') || req.userPermissions.has('employee.manage');
+}
+
+async function assertUserInManagedDepartments(req, targetUserId, label = 'employee') {
+  if (isOrgAdmin(req)) return;
+  const targetUser = await User.findOne({ _id: targetUserId, organizationId: req.user.organizationId }).select('departmentId').lean();
+  if (!targetUser) throw new AppError(`${label} not found`, 404);
+  const allowedDeptIds = new Set((req.userDepartmentIds || []).map(String));
+  const targetDeptId = String(targetUser.departmentId || '');
+  if (!targetDeptId || !allowedDeptIds.has(targetDeptId)) {
+    throw new AppError(`Forbidden: You can only manage handovers for members of your department(s)`, 403);
+  }
+}
+
 exports.listHandovers = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req.query);
   const filter = { organizationId: req.user.organizationId };
+  if (!isOrgAdmin(req)) {
+    const allowedUserIds = await User.distinct('_id', {
+      organizationId: req.user.organizationId,
+      departmentId: { $in: req.userDepartmentIds || [] },
+    });
+    filter.$or = [{ initiatedBy: req.user._id }, { fromUserId: { $in: allowedUserIds } }];
+  }
   const [handovers, total] = await Promise.all([
     Handover.find(filter)
       .populate('fromUserId', 'name email employeeId')
@@ -24,6 +46,7 @@ exports.listHandovers = asyncHandler(async (req, res) => {
 });
 
 exports.previewHandover = asyncHandler(async (req, res) => {
+  await assertUserInManagedDepartments(req, req.params.userId, 'Outgoing employee');
   const [tasks, ownedMeetings] = await Promise.all([
     Task.find({
       organizationId: req.user.organizationId,
@@ -47,6 +70,8 @@ exports.executeHandover = asyncHandler(async (req, res) => {
   if (!fromUserId || !toUserId) {
     throw new AppError('fromUserId and toUserId are required', 400);
   }
+  await assertUserInManagedDepartments(req, fromUserId, 'Outgoing employee');
+  await assertUserInManagedDepartments(req, toUserId, 'Receiving employee');
 
   const tasksToTransfer = await Task.find({
     organizationId: req.user.organizationId,
