@@ -31,7 +31,7 @@ exports.listUsers = asyncHandler(async (req, res) => {
 });
 
 exports.createUser = asyncHandler(async (req, res) => {
-  const { employeeId, name, email, password, designation, departmentId, reportingManagerId, roleIds, employeeType, lmsLink } = req.body;
+  const { employeeId, name, email, password, designation, departmentId, reportingManagerId, roleIds, employeeType, lmsLink, salesLink } = req.body;
   if (!employeeId || !name || !email || !password) {
     throw new AppError('employeeId, name, email, and password are required', 400);
   }
@@ -46,6 +46,7 @@ exports.createUser = asyncHandler(async (req, res) => {
     designation: designation || (employeeType === 'FACULTY' ? 'Faculty' : 'Employee'),
     employeeType: employeeType === 'FACULTY' ? 'FACULTY' : 'STAFF',
     lmsLink: lmsLink || { linked: false },
+    salesLink: salesLink || { linked: false },
     departmentId: departmentId || null,
     reportingManagerId: reportingManagerId || null,
     roleIds: roleIds || [],
@@ -87,11 +88,12 @@ exports.updateUser = asyncHandler(async (req, res) => {
     status: user.status,
   };
 
-  const { name, designation, departmentId, reportingManagerId, roleIds, status, password, employeeType, lmsLink } = req.body;
+  const { name, designation, departmentId, reportingManagerId, roleIds, status, password, employeeType, lmsLink, salesLink } = req.body;
   if (name !== undefined) user.name = name;
   if (designation !== undefined) user.designation = designation;
   if (employeeType !== undefined) user.employeeType = employeeType === 'FACULTY' ? 'FACULTY' : 'STAFF';
   if (lmsLink !== undefined) user.lmsLink = lmsLink;
+  if (salesLink !== undefined) user.salesLink = salesLink;
   if (departmentId !== undefined) user.departmentId = departmentId || null;
   if (reportingManagerId !== undefined) user.reportingManagerId = reportingManagerId || null;
   if (roleIds !== undefined) user.roleIds = roleIds;
@@ -167,6 +169,51 @@ exports.lookupLmsFaculty = asyncHandler(async (req, res) => {
           name: faculty.name || '',
           email: faculty.email || email,
           department: faculty.department || '',
+        }
+      : null,
+  });
+});
+
+exports.lookupSalesEmployee = asyncHandler(async (req, res) => {
+  const email = String(req.query.email || '').trim().toLowerCase();
+  if (!email) throw new AppError('Email is required for Sales lookup', 400);
+
+  if (!env.leadManagement?.apiBaseUrl) {
+    return res.json({
+      success: true,
+      configured: false,
+      found: false,
+      message: 'LEAD_MANAGEMENT_API_URL is not configured in server .env yet.',
+    });
+  }
+
+  const base = env.leadManagement.apiBaseUrl.replace(/\/+$/, '').replace(/\/api$/i, '');
+  const resp = await fetch(`${base}/api/external/sales/lookup?email=${encodeURIComponent(email)}`, {
+    headers: env.leadManagement.serviceKey ? { 'x-api-key': env.leadManagement.serviceKey } : {},
+  });
+
+  if (!resp.ok) {
+    return res.json({
+      success: true,
+      configured: true,
+      found: false,
+      message: `Sales lookup returned status ${resp.status}`,
+    });
+  }
+
+  const data = await resp.json().catch(() => ({}));
+  const salesUser = data.user || null;
+  res.json({
+    success: true,
+    configured: true,
+    found: Boolean(salesUser),
+    salesUser: salesUser
+      ? {
+          salesUserId: String(salesUser.salesUserId || salesUser._id || ''),
+          name: salesUser.name || '',
+          email: salesUser.email || email,
+          role: salesUser.role || 'sales',
+          title: salesUser.title || '',
         }
       : null,
   });

@@ -7,8 +7,8 @@ const { recordAudit } = require('../services/auditService');
 exports.listDepartments = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req.query);
   const filter = { organizationId: req.user.organizationId };
-  if (req.userScope === 'DEPARTMENT' && req.user.departmentId && !req.userPermissions.has(PERMISSIONS.DEPARTMENT_VIEW_ALL)) {
-    filter._id = req.user.departmentId._id || req.user.departmentId;
+  if (req.userScope === 'DEPARTMENT' && req.userDepartmentIds?.length && !req.userPermissions.has(PERMISSIONS.DEPARTMENT_VIEW_ALL)) {
+    filter._id = { $in: req.userDepartmentIds };
   }
   const [departments, total] = await Promise.all([
     Department.find(filter)

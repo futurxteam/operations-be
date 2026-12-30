@@ -35,11 +35,10 @@ exports.listTasks = asyncHandler(async (req, res) => {
       { $or: [{ primaryOwnerId: req.user._id }, { _id: { $in: collabTaskIds } }] },
     ];
   } else if (!req.userPermissions.has('*') && !req.userPermissions.has(PERMISSIONS.TASK_VIEW_ALL) && req.userScope !== 'ORG') {
-    if (req.userScope === 'DEPARTMENT' && req.user.departmentId) {
-      const deptId = req.user.departmentId._id || req.user.departmentId;
+    if (req.userScope === 'DEPARTMENT' && req.userDepartmentIds?.length) {
       filter.$and = [
         ...(filter.$and || []),
-        { $or: [{ departmentId: deptId }, { primaryOwnerId: req.user._id }, { reviewerId: req.user._id }] },
+        { $or: [{ departmentId: { $in: req.userDepartmentIds } }, { primaryOwnerId: req.user._id }, { reviewerId: req.user._id }] },
       ];
     } else {
       const collabTaskIds = await TaskCollaborator.distinct('taskId', { userId: req.user._id });

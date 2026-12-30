@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const env = require('../config/environment');
 const User = require('../models/User');
+const Department = require('../models/Department');
 const { AppError, asyncHandler } = require('../utils/httpUtils');
 
 const authenticate = asyncHandler(async (req, res, next) => {
@@ -39,9 +40,25 @@ const authenticate = asyncHandler(async (req, res, next) => {
     }
   }
 
+  const headedDepartments = await Department.find({
+    organizationId: user.organizationId,
+    headUserId: user._id,
+  }).select('_id name code');
+
+  const deptIdMap = new Map();
+  if (user.departmentId) {
+    const primaryId = user.departmentId._id || user.departmentId;
+    deptIdMap.set(String(primaryId), primaryId);
+  }
+  for (const d of headedDepartments) {
+    deptIdMap.set(String(d._id), d._id);
+  }
+
   req.user = user;
   req.userPermissions = permissionSet;
   req.userScope = scope;
+  req.headedDepartments = headedDepartments;
+  req.userDepartmentIds = Array.from(deptIdMap.values());
   next();
 });
 

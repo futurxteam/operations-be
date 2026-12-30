@@ -19,6 +19,13 @@ const userSchema = new mongoose.Schema(
       lmsEmail: { type: String, default: null },
       syncedAt: { type: Date, default: null },
     },
+    salesLink: {
+      linked: { type: Boolean, default: false },
+      salesUserId: { type: String, default: null },
+      salesEmail: { type: String, default: null },
+      salesRole: { type: String, default: null },
+      syncedAt: { type: Date, default: null },
+    },
     isSystemAdmin: { type: Boolean, default: false },
     resetToken: { type: String, default: null },
     resetTokenExpiresAt: { type: Date, default: null },
