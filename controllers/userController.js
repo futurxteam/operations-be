@@ -30,17 +30,54 @@ exports.listUsers = asyncHandler(async (req, res) => {
   res.json({ success: true, users, ...buildPageMeta(total, page, limit) });
 });
 
+function splitNameFields(name = '', firstName = '', lastName = '') {
+  const f = String(firstName || '').trim();
+  const l = String(lastName || '').trim();
+  if (f || l) {
+    return {
+      firstName: f,
+      lastName: l,
+      name: [f, l].filter(Boolean).join(' '),
+    };
+  }
+  const full = String(name || '').trim();
+  if (!full) return { firstName: '', lastName: '', name: '' };
+  const parts = full.split(/\s+/);
+  return {
+    firstName: parts[0] || '',
+    lastName: parts.slice(1).join(' '),
+    name: full,
+  };
+}
+
 exports.createUser = asyncHandler(async (req, res) => {
-  const { employeeId, name, email, password, designation, departmentId, reportingManagerId, roleIds, employeeType, lmsLink, salesLink } = req.body;
-  if (!employeeId || !name || !email || !password) {
-    throw new AppError('employeeId, name, email, and password are required', 400);
+  const { employeeId, firstName, lastName, name, email, password, designation, departmentId, reportingManagerId, roleIds, employeeType, lmsLink, salesLink } = req.body;
+  const resolvedNames = splitNameFields(name, firstName, lastName);
+  if (!resolvedNames.name || !email || !password) {
+    throw new AppError('name (or firstName), email, and password are required', 400);
+  }
+
+  let resolvedEmployeeId = employeeId ? String(employeeId).trim() : '';
+  if (!resolvedEmployeeId) {
+    const orgUsers = await User.find({ organizationId: req.user.organizationId }).select('employeeId').lean();
+    let maxNum = 0;
+    for (const u of orgUsers) {
+      const match = /^EMP-(\d+)$/i.exec(u.employeeId || '');
+      if (match) {
+        const num = parseInt(match[1], 10);
+        if (num > maxNum) maxNum = num;
+      }
+    }
+    resolvedEmployeeId = `EMP-${String(maxNum + 1).padStart(3, '0')}`;
   }
 
   const passwordHash = await bcrypt.hash(password, 10);
   const user = await User.create({
     organizationId: req.user.organizationId,
-    employeeId,
-    name,
+    employeeId: resolvedEmployeeId,
+    firstName: resolvedNames.firstName,
+    lastName: resolvedNames.lastName,
+    name: resolvedNames.name,
     email: email.toLowerCase().trim(),
     passwordHash,
     designation: designation || (employeeType === 'FACULTY' ? 'Faculty' : 'Employee'),
@@ -88,8 +125,19 @@ exports.updateUser = asyncHandler(async (req, res) => {
     status: user.status,
   };
 
-  const { name, designation, departmentId, reportingManagerId, roleIds, status, password, employeeType, lmsLink, salesLink } = req.body;
-  if (name !== undefined) user.name = name;
+  const { firstName, lastName, name, designation, departmentId, reportingManagerId, roleIds, status, password, employeeType, lmsLink, salesLink } = req.body;
+  if (firstName !== undefined || lastName !== undefined || name !== undefined) {
+    const resolvedNames = splitNameFields(
+      name !== undefined ? name : user.name,
+      firstName !== undefined ? firstName : (name !== undefined ? '' : user.firstName),
+      lastName !== undefined ? lastName : (name !== undefined ? '' : user.lastName)
+    );
+    if (resolvedNames.name) {
+      user.firstName = resolvedNames.firstName;
+      user.lastName = resolvedNames.lastName;
+      user.name = resolvedNames.name;
+    }
+  }
   if (designation !== undefined) user.designation = designation;
   if (employeeType !== undefined) user.employeeType = employeeType === 'FACULTY' ? 'FACULTY' : 'STAFF';
   if (lmsLink !== undefined) user.lmsLink = lmsLink;
