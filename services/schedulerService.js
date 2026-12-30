@@ -70,7 +70,7 @@ async function runRecurringMeetingsJob() {
       );
     }
 
-    const baseUrl = String(env.clientUrl || '').replace(/\/+$/, '');
+    const baseUrl = String(env.clientUrl || 'https://operations.futureaceacademy.com').split(',')[0].trim().replace(/\/+$/, '');
     const meetingUrl = baseUrl ? `${baseUrl}/meetings/${nextMeeting._id}` : '';
 
     eventBus.emit(DOMAIN_EVENTS.MEETING_SCHEDULED, {
