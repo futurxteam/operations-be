@@ -43,13 +43,18 @@ exports.getPreferences = asyncHandler(async (req, res) => {
 
 exports.updatePreferences = asyncHandler(async (req, res) => {
   const { inAppEnabled, emailEnabled, whatsappEnabled, pushEnabled } = req.body;
+  const isAdmin = Boolean(
+    req.user?.isSystemAdmin ||
+    req.userPermissions?.has('*') ||
+    req.userPermissions?.has('organization.manage')
+  );
   const pref = await NotificationPreference.findOneAndUpdate(
     { userId: req.user._id },
     {
       $set: {
         organizationId: req.user.organizationId,
         ...(inAppEnabled !== undefined ? { inAppEnabled } : {}),
-        ...(emailEnabled !== undefined ? { emailEnabled } : {}),
+        ...(isAdmin && emailEnabled !== undefined ? { emailEnabled } : {}),
         ...(whatsappEnabled !== undefined ? { whatsappEnabled } : {}),
         ...(pushEnabled !== undefined ? { pushEnabled } : {}),
       },
