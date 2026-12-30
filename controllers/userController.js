@@ -200,6 +200,32 @@ exports.updateUser = asyncHandler(async (req, res) => {
   res.json({ success: true, user: populated });
 });
 
+exports.deleteUser = asyncHandler(async (req, res) => {
+  const user = await User.findOne({ _id: req.params.id, organizationId: req.user.organizationId });
+  if (!user) throw new AppError('Employee not found', 404);
+  if (String(user._id) === String(req.user._id)) {
+    throw new AppError('You cannot delete your own currently logged-in account', 400);
+  }
+
+  await Department.updateMany(
+    { organizationId: req.user.organizationId, headUserId: user._id },
+    { $set: { headUserId: null } }
+  );
+
+  await User.deleteOne({ _id: user._id, organizationId: req.user.organizationId });
+
+  await recordAudit({
+    organizationId: req.user.organizationId,
+    actorId: req.user._id,
+    action: 'EMPLOYEE_DELETED',
+    entityType: 'User',
+    entityId: user._id,
+    oldValue: { employeeId: user.employeeId, name: user.name, email: user.email },
+  });
+
+  res.json({ success: true, message: 'Employee account deleted' });
+});
+
 exports.lookupLmsFaculty = asyncHandler(async (req, res) => {
   const email = String(req.query.email || '').trim().toLowerCase();
   if (!email) throw new AppError('Faculty email is required for LMS lookup', 400);
