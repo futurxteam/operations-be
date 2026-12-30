@@ -1,5 +1,7 @@
 const bcrypt = require('bcryptjs');
 const User = require('../models/User');
+const Department = require('../models/Department');
+const Role = require('../models/Role');
 const env = require('../config/environment');
 const { asyncHandler, AppError, parsePagination, buildPageMeta } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
@@ -89,6 +91,16 @@ exports.createUser = asyncHandler(async (req, res) => {
     roleIds: roleIds || [],
   });
 
+  if (user.departmentId && (user.roleIds || []).length > 0) {
+    const deptHeadRole = await Role.findOne({ _id: { $in: user.roleIds }, slug: 'department_head' }).select('_id');
+    if (deptHeadRole) {
+      await Department.findOneAndUpdate(
+        { _id: user.departmentId, organizationId: req.user.organizationId },
+        { headUserId: user._id }
+      );
+    }
+  }
+
   await recordAudit({
     organizationId: req.user.organizationId,
     actorId: req.user._id,
@@ -151,6 +163,16 @@ exports.updateUser = asyncHandler(async (req, res) => {
   }
 
   await user.save();
+
+  if (user.departmentId && (user.roleIds || []).length > 0) {
+    const deptHeadRole = await Role.findOne({ _id: { $in: user.roleIds }, slug: 'department_head' }).select('_id');
+    if (deptHeadRole) {
+      await Department.findOneAndUpdate(
+        { _id: user.departmentId, organizationId: req.user.organizationId },
+        { headUserId: user._id }
+      );
+    }
+  }
 
   await recordAudit({
     organizationId: req.user.organizationId,
