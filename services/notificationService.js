@@ -61,10 +61,10 @@ async function notifyUsers({ organizationId, userIds, eventType, title, message,
 function registerNotificationListeners() {
   eventBus.on(DOMAIN_EVENTS.MEETING_SCHEDULED, (p) => {
     const agendaLines = (p.agendas || []).length
-      ? p.agendas.map((a) => `#${a.order} ${a.title} (${a.pdcaStage} • ${a.priority})`).join('\n')
+      ? p.agendas.map((a) => `#${a.order} ${a.title}`).join('\n')
       : 'No initial agendas added yet.';
     const agendaHtml = (p.agendas || []).length
-      ? `<ul>${p.agendas.map((a) => `<li><strong>#${a.order} ${a.title}</strong> (${a.pdcaStage} • ${a.priority})</li>`).join('')}</ul>`
+      ? `<ul>${p.agendas.map((a) => `<li><strong>#${a.order} ${a.title}</strong></li>`).join('')}</ul>`
       : '<p style="color:#64748b;">No initial agendas added yet.</p>';
     const levelLabel = p.meetingLevel === 'DIRECTORS_MEETING' ? 'Directors Meeting' : p.meetingLevel === 'ORG_WIDE' ? 'Organization-Wide' : 'Department Level';
     const suggestLink = p.suggestUrl || '';
