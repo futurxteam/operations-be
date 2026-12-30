@@ -2,6 +2,9 @@ const Meeting = require('../models/Meeting');
 const RecurrenceConfig = require('../models/RecurrenceConfig');
 const MeetingParticipant = require('../models/MeetingParticipant');
 const Agenda = require('../models/Agenda');
+const Minute = require('../models/Minute');
+const Decision = require('../models/Decision');
+const Task = require('../models/Task');
 const Department = require('../models/Department');
 const User = require('../models/User');
 const env = require('../config/environment');
@@ -54,6 +57,7 @@ exports.listMeetings = asyncHandler(async (req, res) => {
       .populate('ownerId', 'name email designation')
       .populate('defaultReviewerId', 'name email')
       .populate('departmentIds', 'name code')
+      .populate('followUpFromMeetingId', 'meetingCode title')
       .sort({ date: -1 })
       .skip(skip)
       .limit(limit),
@@ -68,7 +72,8 @@ exports.getMeetingById = asyncHandler(async (req, res) => {
     .populate('ownerId', 'name email designation')
     .populate('defaultReviewerId', 'name email designation')
     .populate('departmentIds', 'name code')
-    .populate('recurrenceConfigId');
+    .populate('recurrenceConfigId')
+    .populate('followUpFromMeetingId', 'meetingCode title date');
 
   if (!meeting) throw new AppError('Meeting not found', 404);
 
@@ -79,7 +84,7 @@ exports.getMeetingById = asyncHandler(async (req, res) => {
     }
   }
 
-  const [participants, agendas] = await Promise.all([
+  const [participants, agendas, followUpTasks] = await Promise.all([
     MeetingParticipant.find({ meetingId: meeting._id }).populate('userId', 'name email designation employeeId departmentId'),
     Agenda.find({ meetingId: meeting._id })
       .populate('responsibleUserId', 'name email')
@@ -87,9 +92,16 @@ exports.getMeetingById = asyncHandler(async (req, res) => {
       .populate('reviewedBy', 'name email')
       .populate('departmentId', 'name code')
       .sort({ order: 1, createdAt: 1 }),
+    Task.find({
+      organizationId: req.user.organizationId,
+      $or: [{ sourceMeetingId: meeting._id }, { followUpMeetingIds: meeting._id }],
+    })
+      .populate('primaryOwnerId', 'name email designation')
+      .populate('departmentId', 'name code')
+      .sort({ deadline: 1 }),
   ]);
 
-  res.json({ success: true, meeting, participants, agendas });
+  res.json({ success: true, meeting, participants, agendas, followUpTasks });
 });
 
 exports.createMeeting = asyncHandler(async (req, res) => {
@@ -97,6 +109,7 @@ exports.createMeeting = asyncHandler(async (req, res) => {
     title, description, meetingType, meetingLevel, taskReviewPolicy, defaultReviewerId,
     date, startTime, endTime, durationMinutes, isRecurring, recurrence,
     departmentIds, participantIds, associatedObjectives, meetingProvider, initialAgendas,
+    sendEmailOnCreate = true,
   } = req.body;
 
   if (!title || !date) throw new AppError('Meeting title and date are required', 400);
@@ -220,6 +233,7 @@ exports.createMeeting = asyncHandler(async (req, res) => {
     suggestUrl,
     participantIds: Array.from(notifyIds),
     actorId: req.user._id,
+    skipEmail: sendEmailOnCreate === false,
   });
 
   res.status(201).json({ success: true, meeting, agendas: createdAgendas });
@@ -315,4 +329,165 @@ exports.updateAttendance = asyncHandler(async (req, res) => {
   const participants = await MeetingParticipant.find({ meetingId: req.params.id })
     .populate('userId', 'name email designation employeeId');
   res.json({ success: true, participants });
+});
+
+exports.createFollowUpMeeting = asyncHandler(async (req, res) => {
+  const prevMeeting = await Meeting.findOne({ _id: req.params.id, organizationId: req.user.organizationId });
+  if (!prevMeeting) throw new AppError('Source meeting not found', 404);
+
+  const { date, startTime, endTime, title, carryMode = 'ALL' } = req.body;
+  if (!date) throw new AppError('Follow-up meeting date is required', 400);
+
+  const count = await Meeting.countDocuments({ organizationId: req.user.organizationId });
+  const meetingCode = `MTG-${String(count + 1).padStart(4, '0')}`;
+
+  const followUpMeeting = await Meeting.create({
+    organizationId: req.user.organizationId,
+    meetingCode,
+    title: (title && title.trim()) || `Follow-Up: ${prevMeeting.title}`,
+    description: prevMeeting.description || '',
+    meetingType: prevMeeting.meetingType,
+    meetingLevel: prevMeeting.meetingLevel || 'DEPARTMENT_LEVEL',
+    taskReviewPolicy: prevMeeting.taskReviewPolicy || 'MEETING_OWNER',
+    defaultReviewerId: prevMeeting.defaultReviewerId || null,
+    date: new Date(date),
+    startTime: startTime || prevMeeting.startTime || '10:00',
+    endTime: endTime || prevMeeting.endTime || '11:30',
+    durationMinutes: prevMeeting.durationMinutes || 90,
+    isRecurring: false,
+    followUpFromMeetingId: prevMeeting._id,
+    ownerId: req.user._id,
+    departmentIds: prevMeeting.departmentIds || [],
+    associatedObjectives: prevMeeting.associatedObjectives || [],
+    meetingProvider: prevMeeting.meetingProvider || 'INTERNAL',
+  });
+
+  // Copy participants
+  const prevParticipants = await MeetingParticipant.find({ meetingId: prevMeeting._id });
+  const participantIds = new Set(prevParticipants.map((p) => String(p.userId)));
+  participantIds.add(String(req.user._id));
+  await MeetingParticipant.insertMany(
+    Array.from(participantIds).map((uid) => ({
+      organizationId: req.user.organizationId,
+      meetingId: followUpMeeting._id,
+      userId: uid,
+      role: uid === String(req.user._id) ? 'OWNER' : 'PARTICIPANT',
+    }))
+  );
+
+  // Copy agendas (all or unresolved) + their minutes + decisions
+  const agendaFilter = { meetingId: prevMeeting._id, suggestionStatus: { $ne: 'REJECTED' } };
+  if (carryMode === 'UNRESOLVED') {
+    agendaFilter.status = { $ne: 'CLOSED' };
+  }
+  const prevAgendas = await Agenda.find(agendaFilter).sort({ order: 1, createdAt: 1 });
+  const createdAgendas = [];
+  let decCount = await Decision.countDocuments({ organizationId: req.user.organizationId });
+
+  for (let i = 0; i < prevAgendas.length; i += 1) {
+    const srcAgenda = prevAgendas[i];
+    const newAgenda = await Agenda.create({
+      organizationId: req.user.organizationId,
+      meetingId: followUpMeeting._id,
+      title: srcAgenda.title,
+      description: srcAgenda.description,
+      responsibleUserId: srcAgenda.responsibleUserId,
+      departmentId: srcAgenda.departmentId,
+      carriedFromAgendaId: srcAgenda._id,
+      carriedFromMeetingId: prevMeeting._id,
+      expectedOutcome: srcAgenda.expectedOutcome,
+      priority: srcAgenda.priority,
+      order: i + 1,
+      pdcaStage: srcAgenda.pdcaStage,
+      status: 'CARRIED_FORWARD',
+      suggestionStatus: 'APPROVED',
+    });
+    createdAgendas.push(newAgenda);
+
+    const prevMinutes = await Minute.find({ meetingId: prevMeeting._id, agendaId: srcAgenda._id });
+    for (const srcMin of prevMinutes) {
+      const newMin = await Minute.create({
+        organizationId: req.user.organizationId,
+        meetingId: followUpMeeting._id,
+        agendaId: newAgenda._id,
+        discussionSummary: srcMin.discussionSummary,
+        issues: srcMin.issues || [],
+        observations: srcMin.observations || [],
+        performanceObservations: srcMin.performanceObservations || '',
+        followUpRequired: true,
+        createdBy: req.user._id,
+        approvalStatus: 'DRAFT',
+      });
+
+      const prevDecisions = await Decision.find({ meetingId: prevMeeting._id, minuteId: srcMin._id });
+      for (const srcDec of prevDecisions) {
+        decCount += 1;
+        await Decision.create({
+          organizationId: req.user.organizationId,
+          decisionCode: `DEC-${String(decCount).padStart(4, '0')}`,
+          meetingId: followUpMeeting._id,
+          agendaId: newAgenda._id,
+          minuteId: newMin._id,
+          title: srcDec.title,
+          description: srcDec.description,
+          responsibleUserId: srcDec.responsibleUserId,
+          departmentId: srcDec.departmentId,
+          pdcaStage: srcDec.pdcaStage,
+          informationalOnly: srcDec.informationalOnly,
+          status: 'ACTIVE',
+          createdBy: req.user._id,
+        });
+      }
+    }
+  }
+
+  // Link all action plan tasks from the source meeting (or its follow-ups) to this follow-up meeting
+  const linkedTasksResult = await Task.updateMany(
+    {
+      organizationId: req.user.organizationId,
+      $or: [{ sourceMeetingId: prevMeeting._id }, { followUpMeetingIds: prevMeeting._id }],
+    },
+    { $addToSet: { followUpMeetingIds: followUpMeeting._id } }
+  );
+
+  await recordAudit({
+    organizationId: req.user.organizationId,
+    actorId: req.user._id,
+    action: 'FOLLOW_UP_MEETING_CREATED',
+    entityType: 'Meeting',
+    entityId: followUpMeeting._id,
+    newValue: {
+      meetingCode: followUpMeeting.meetingCode,
+      followUpFromMeetingId: prevMeeting._id,
+      copiedAgendas: createdAgendas.length,
+      linkedTasks: linkedTasksResult.modifiedCount || 0,
+    },
+  });
+
+  const baseUrl = String(env.clientUrl || '').replace(/\/+$/, '');
+  const suggestUrl = baseUrl ? `${baseUrl}/meetings/${followUpMeeting._id}` : '';
+  eventBus.emit(DOMAIN_EVENTS.MEETING_SCHEDULED, {
+    organizationId: req.user.organizationId,
+    meetingId: followUpMeeting._id,
+    meetingCode: followUpMeeting.meetingCode,
+    title: followUpMeeting.title,
+    meetingLevel: followUpMeeting.meetingLevel,
+    date: followUpMeeting.date,
+    startTime: followUpMeeting.startTime,
+    endTime: followUpMeeting.endTime,
+    agendas: createdAgendas.map((a) => ({
+      order: a.order,
+      title: a.title,
+      pdcaStage: a.pdcaStage,
+      priority: a.priority,
+    })),
+    suggestUrl,
+    participantIds: Array.from(participantIds),
+  });
+
+  res.status(201).json({
+    success: true,
+    meeting: followUpMeeting,
+    copiedAgendasCount: createdAgendas.length,
+  });
 });

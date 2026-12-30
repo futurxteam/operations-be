@@ -6,6 +6,7 @@ const eventBus = new DomainEventBus();
 const DOMAIN_EVENTS = {
   MEETING_SCHEDULED: 'meeting.scheduled',
   MEETING_UPDATED: 'meeting.updated',
+  RECURRING_AGENDA_PROMPT: 'meeting.recurring_agenda_prompt',
   AGENDA_PUBLISHED: 'agenda.published',
   AGENDA_SUGGESTED: 'agenda.suggested',
   MINUTES_SUBMITTED: 'minutes.submitted',

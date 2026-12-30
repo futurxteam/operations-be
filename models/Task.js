@@ -9,6 +9,7 @@ const taskSchema = new mongoose.Schema(
     description: { type: String, default: '' },
     sourceType: { type: String, enum: ['MEETING_DECISION', 'MANUAL', 'FOLLOW_UP'], default: 'MANUAL' },
     sourceMeetingId: { type: mongoose.Schema.Types.ObjectId, ref: 'Meeting', default: null, index: true },
+    followUpMeetingIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Meeting', index: true }],
     sourceDecisionId: { type: mongoose.Schema.Types.ObjectId, ref: 'Decision', default: null },
     parentTaskId: { type: mongoose.Schema.Types.ObjectId, ref: 'Task', default: null },
     primaryOwnerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },

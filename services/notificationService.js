@@ -7,6 +7,7 @@ const { sendEmail } = require('./emailService');
 
 const EVENT_TO_EMAIL_TRIGGER = {
   [DOMAIN_EVENTS.MEETING_SCHEDULED]: 'meetingScheduled',
+  [DOMAIN_EVENTS.RECURRING_AGENDA_PROMPT]: 'recurringMeetingReminder',
   [DOMAIN_EVENTS.DECISION_CREATED]: 'decisionCreated',
   [DOMAIN_EVENTS.MINUTES_APPROVED]: 'minutesApproved',
   [DOMAIN_EVENTS.TASK_ASSIGNED]: 'taskAssigned',
@@ -19,7 +20,7 @@ const EVENT_TO_EMAIL_TRIGGER = {
   [DOMAIN_EVENTS.EMPLOYEE_HANDOVER_COMPLETED]: 'handoverCompleted',
 };
 
-async function notifyUsers({ organizationId, userIds, eventType, title, message, html = null, entityType, entityId }) {
+async function notifyUsers({ organizationId, userIds, eventType, title, message, html = null, entityType, entityId, skipEmail = false }) {
   const uniqueIds = [...new Set((userIds || []).filter(Boolean).map(String))];
   if (!uniqueIds.length) return;
 
@@ -41,7 +42,7 @@ async function notifyUsers({ organizationId, userIds, eventType, title, message,
       });
     }
 
-    if (emailOn) {
+    if (emailOn && !skipEmail) {
       const user = await User.findById(userId).select('email');
       if (user?.email) {
         await sendEmail({
@@ -83,8 +84,27 @@ function registerNotificationListeners() {
       </div>`,
       entityType: 'Meeting',
       entityId: p.meetingId,
+      skipEmail: Boolean(p.skipEmail),
     });
   });
+
+  eventBus.on(DOMAIN_EVENTS.RECURRING_AGENDA_PROMPT, (p) =>
+    notifyUsers({
+      organizationId: p.organizationId,
+      userIds: [p.ownerId],
+      eventType: DOMAIN_EVENTS.RECURRING_AGENDA_PROMPT,
+      title: `Set Agenda for Upcoming Meeting: ${p.meetingCode || ''} ${p.title}`.trim(),
+      message: `Your recurring meeting ${p.meetingCode} "${p.title}" is scheduled for ${new Date(p.date).toLocaleDateString()} (${p.startTime || ''}–${p.endTime || ''}). Please review the previous meeting (${p.prevMeetingCode || 'previous'}) and set up the agenda: ${p.meetingUrl || ''}`,
+      html: `<div style="font-family:sans-serif;line-height:1.5;color:#0f172a;">
+        <h3 style="margin:0 0 8px;">Prepare Agenda — [${p.meetingCode}] ${p.title}</h3>
+        <p style="margin:0 0 10px;">Scheduled for <strong>${new Date(p.date).toLocaleDateString()}</strong> (${p.startTime || ''}–${p.endTime || ''}).</p>
+        <p style="margin:0 0 12px;">Please review unresolved items from <strong>${p.prevMeetingCode || 'the previous meeting'}</strong> and set up the agenda for participants.</p>
+        ${p.meetingUrl ? `<p><a href="${p.meetingUrl}" style="display:inline-block;padding:10px 16px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-weight:600;">Open Meeting &amp; Set Agenda</a></p>` : ''}
+      </div>`,
+      entityType: 'Meeting',
+      entityId: p.meetingId,
+    })
+  );
 
   eventBus.on(DOMAIN_EVENTS.AGENDA_SUGGESTED, (p) =>
     notifyUsers({

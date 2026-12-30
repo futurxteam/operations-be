@@ -16,10 +16,12 @@ const organizationSchema = new mongoose.Schema(
       },
       weeklyPdcaDay: { type: String, default: 'MONDAY' },
       weeklyPdcaDurationMinutes: { type: Number, default: 90 },
+      recurringMeetingLeadDays: { type: Number, default: 1, min: 0, max: 14 },
       emailConfig: {
         enabled: { type: Boolean, default: true },
         triggers: {
           meetingScheduled: { type: Boolean, default: true },
+          recurringMeetingReminder: { type: Boolean, default: true },
           decisionCreated: { type: Boolean, default: true },
           minutesApproved: { type: Boolean, default: true },
           taskAssigned: { type: Boolean, default: true },

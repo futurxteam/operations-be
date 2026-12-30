@@ -27,6 +27,7 @@ const meetingSchema = new mongoose.Schema(
     isRecurring: { type: Boolean, default: false },
     recurrenceConfigId: { type: mongoose.Schema.Types.ObjectId, ref: 'RecurrenceConfig', default: null },
     seriesParentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Meeting', default: null },
+    followUpFromMeetingId: { type: mongoose.Schema.Types.ObjectId, ref: 'Meeting', default: null, index: true },
     ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     departmentIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Department' }],
     associatedObjectives: [{ type: String }],

@@ -1,8 +1,10 @@
 const cron = require('node-cron');
 const RecurrenceConfig = require('../models/RecurrenceConfig');
+const Organization = require('../models/Organization');
 const Meeting = require('../models/Meeting');
 const MeetingParticipant = require('../models/MeetingParticipant');
 const Task = require('../models/Task');
+const env = require('../config/environment');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
 
 function advanceDate(date, frequency, interval = 1) {
@@ -16,7 +18,7 @@ function advanceDate(date, frequency, interval = 1) {
 
 async function runRecurringMeetingsJob() {
   const now = new Date();
-  const configs = await RecurrenceConfig.find({ isActive: true, nextOccurrenceDate: { $lte: now } });
+  const configs = await RecurrenceConfig.find({ isActive: true });
 
   for (const cfg of configs) {
     if (cfg.endDate && now > cfg.endDate) {
@@ -25,29 +27,38 @@ async function runRecurringMeetingsJob() {
       continue;
     }
 
-    const template = await Meeting.findOne({ recurrenceConfigId: cfg._id }).sort({ createdAt: 1 });
-    if (!template) continue;
+    const org = await Organization.findById(cfg.organizationId).select('settings.recurringMeetingLeadDays').lean();
+    const leadDays = Number(org?.settings?.recurringMeetingLeadDays ?? 1);
+    const thresholdDate = new Date(now.getTime() + Math.max(0, leadDays) * 86400000);
+    if (!cfg.nextOccurrenceDate || cfg.nextOccurrenceDate > thresholdDate) continue;
+
+    const latestPrev = await Meeting.findOne({ recurrenceConfigId: cfg._id }).sort({ date: -1, createdAt: -1 });
+    if (!latestPrev) continue;
 
     const count = await Meeting.countDocuments({ organizationId: cfg.organizationId });
     const nextMeeting = await Meeting.create({
-      organizationId: template.organizationId,
+      organizationId: latestPrev.organizationId,
       meetingCode: `MTG-${String(count + 1).padStart(4, '0')}`,
-      title: template.title,
-      description: template.description,
-      meetingType: template.meetingType,
+      title: latestPrev.title,
+      description: latestPrev.description,
+      meetingType: latestPrev.meetingType,
+      meetingLevel: latestPrev.meetingLevel || 'DEPARTMENT_LEVEL',
+      taskReviewPolicy: latestPrev.taskReviewPolicy || 'MEETING_OWNER',
+      defaultReviewerId: latestPrev.defaultReviewerId || null,
       date: cfg.nextOccurrenceDate,
-      startTime: template.startTime,
-      endTime: template.endTime,
-      durationMinutes: template.durationMinutes,
+      startTime: latestPrev.startTime,
+      endTime: latestPrev.endTime,
+      durationMinutes: latestPrev.durationMinutes,
       isRecurring: true,
       recurrenceConfigId: cfg._id,
-      seriesParentId: template._id,
-      ownerId: template.ownerId,
-      departmentIds: template.departmentIds,
-      meetingProvider: template.meetingProvider,
+      seriesParentId: latestPrev.seriesParentId || latestPrev._id,
+      followUpFromMeetingId: latestPrev._id,
+      ownerId: latestPrev.ownerId,
+      departmentIds: latestPrev.departmentIds,
+      meetingProvider: latestPrev.meetingProvider,
     });
 
-    const baseParticipants = await MeetingParticipant.find({ meetingId: template._id });
+    const baseParticipants = await MeetingParticipant.find({ meetingId: latestPrev._id });
     if (baseParticipants.length) {
       await MeetingParticipant.insertMany(
         baseParticipants.map((p) => ({
@@ -58,6 +69,36 @@ async function runRecurringMeetingsJob() {
         }))
       );
     }
+
+    const baseUrl = String(env.clientUrl || '').replace(/\/+$/, '');
+    const meetingUrl = baseUrl ? `${baseUrl}/meetings/${nextMeeting._id}` : '';
+
+    eventBus.emit(DOMAIN_EVENTS.MEETING_SCHEDULED, {
+      organizationId: nextMeeting.organizationId,
+      meetingId: nextMeeting._id,
+      meetingCode: nextMeeting.meetingCode,
+      title: nextMeeting.title,
+      meetingLevel: nextMeeting.meetingLevel,
+      date: nextMeeting.date,
+      startTime: nextMeeting.startTime,
+      endTime: nextMeeting.endTime,
+      agendas: [],
+      suggestUrl: meetingUrl,
+      participantIds: baseParticipants.map((p) => p.userId),
+    });
+
+    eventBus.emit(DOMAIN_EVENTS.RECURRING_AGENDA_PROMPT, {
+      organizationId: nextMeeting.organizationId,
+      meetingId: nextMeeting._id,
+      meetingCode: nextMeeting.meetingCode,
+      title: nextMeeting.title,
+      prevMeetingCode: latestPrev.meetingCode,
+      date: nextMeeting.date,
+      startTime: nextMeeting.startTime,
+      endTime: nextMeeting.endTime,
+      ownerId: nextMeeting.ownerId,
+      meetingUrl,
+    });
 
     cfg.lastGeneratedAt = now;
     cfg.nextOccurrenceDate = advanceDate(cfg.nextOccurrenceDate, cfg.frequency, cfg.interval);
