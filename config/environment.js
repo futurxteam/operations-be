@@ -34,4 +34,9 @@ module.exports = {
     apiBaseUrl: process.env.LEAD_MANAGEMENT_API_URL || '',
     serviceKey: process.env.LEAD_MANAGEMENT_SERVICE_KEY || '',
   },
+  hikConnect: {
+    domain: process.env.HIK_CONNECT_DOMAIN || 'https://iind.hikcentralconnect.com/api/',
+    apiKey: process.env.HIK_CONNECT_API_KEY || '',
+    apiSecret: process.env.HIK_CONNECT_API_SECRET || '',
+  },
 };

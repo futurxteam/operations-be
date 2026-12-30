@@ -40,6 +40,8 @@ exports.updateCurrentOrganization = asyncHandler(async (req, res) => {
     const existingSettings = org.settings.toObject();
     const incomingEmail = settings.emailConfig || {};
     const existingEmail = existingSettings.emailConfig || {};
+    const existingHik = existingSettings.hikConnectConfig || {};
+    const incomingHik = settings.hikConnectConfig || {};
     org.settings = {
       ...existingSettings,
       ...settings,
@@ -54,6 +56,11 @@ exports.updateCurrentOrganization = asyncHandler(async (req, res) => {
           ...(existingEmail.triggers || {}),
           ...(incomingEmail.triggers || {}),
         },
+      },
+      hikConnectConfig: {
+        ...existingHik,
+        ...incomingHik,
+        ...(settings.hikConnectConfig ? { updatedAt: new Date() } : {}),
       },
     };
   }

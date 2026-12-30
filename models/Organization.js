@@ -31,6 +31,11 @@ const organizationSchema = new mongoose.Schema(
           handoverCompleted: { type: Boolean, default: true },
         },
       },
+      hikConnectConfig: {
+        token: { type: String, default: '' },
+        tokenExpiresAt: { type: Date, default: null },
+        updatedAt: { type: Date, default: null },
+      },
     },
     isActive: { type: Boolean, default: true },
   },
