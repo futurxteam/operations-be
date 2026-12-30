@@ -19,6 +19,7 @@ const agendaSchema = new mongoose.Schema(
     suggestionStatus: { type: String, enum: ['APPROVED', 'SUGGESTED', 'REJECTED'], default: 'APPROVED' },
     suggestedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     rejectionReason: { type: String, default: '' },
     kpiReferences: [{ type: String }],
     aiSuggested: { type: Boolean, default: false },

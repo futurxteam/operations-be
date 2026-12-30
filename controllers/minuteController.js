@@ -3,6 +3,7 @@ const MinuteVersion = require('../models/MinuteVersion');
 const Agenda = require('../models/Agenda');
 const MeetingParticipant = require('../models/MeetingParticipant');
 const { asyncHandler, AppError } = require('../utils/httpUtils');
+const { isOrgAdminRequest, isUserAdmin } = require('../utils/accessHelpers');
 const { recordAudit } = require('../services/auditService');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
 
@@ -66,6 +67,10 @@ exports.createMinute = asyncHandler(async (req, res) => {
 exports.updateMinute = asyncHandler(async (req, res) => {
   const minute = await Minute.findOne({ _id: req.params.id, organizationId: req.user.organizationId });
   if (!minute) throw new AppError('Minute not found', 404);
+
+  if (!isOrgAdminRequest(req) && (await isUserAdmin(minute.createdBy))) {
+    throw new AppError('Forbidden: Department Heads cannot edit minutes created by an Admin', 403);
+  }
 
   if (minute.approvalStatus === 'APPROVED' || minute.approvalStatus === 'REJECTED') {
     await MinuteVersion.create({

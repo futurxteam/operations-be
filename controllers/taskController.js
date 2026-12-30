@@ -6,6 +6,7 @@ const TaskReview = require('../models/TaskReview');
 const Attachment = require('../models/Attachment');
 const { PERMISSIONS } = require('../utils/permissions');
 const { asyncHandler, AppError, parsePagination, buildPageMeta } = require('../utils/httpUtils');
+const { isOrgAdminRequest, isUserAdmin } = require('../utils/accessHelpers');
 const { recordAudit } = require('../services/auditService');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
 
@@ -179,6 +180,9 @@ exports.createTask = asyncHandler(async (req, res) => {
 exports.updateTask = asyncHandler(async (req, res) => {
   const task = await Task.findOne({ _id: req.params.id, organizationId: req.user.organizationId });
   if (!task) throw new AppError('Task not found', 404);
+  if (!isOrgAdminRequest(req) && (await isUserAdmin(task.createdBy))) {
+    throw new AppError('Forbidden: Department Heads cannot edit tasks created by an Admin', 403);
+  }
   const oldValue = task.toObject();
 
   const fields = [
@@ -358,6 +362,9 @@ exports.reviewTask = asyncHandler(async (req, res) => {
 
   const task = await Task.findOne({ _id: req.params.id, organizationId: req.user.organizationId });
   if (!task) throw new AppError('Task not found', 404);
+  if (!isOrgAdminRequest(req) && String(task.primaryOwnerId) === String(req.user._id)) {
+    throw new AppError('Forbidden: You cannot review or approve your own assigned task', 403);
+  }
 
   let review = await TaskReview.findOne({ taskId: task._id, decision: 'PENDING' }).sort({ createdAt: -1 });
   if (!review) {
@@ -428,6 +435,9 @@ exports.reviewTask = asyncHandler(async (req, res) => {
 exports.reopenTask = asyncHandler(async (req, res) => {
   const task = await Task.findOne({ _id: req.params.id, organizationId: req.user.organizationId });
   if (!task) throw new AppError('Task not found', 404);
+  if (!isOrgAdminRequest(req) && (await isUserAdmin(task.createdBy))) {
+    throw new AppError('Forbidden: Department Heads cannot reopen tasks created by an Admin', 403);
+  }
 
   task.status = 'REOPENED';
   task.isVerifiedCompletion = false;

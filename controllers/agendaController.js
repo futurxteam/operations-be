@@ -4,6 +4,7 @@ const MeetingParticipant = require('../models/MeetingParticipant');
 const User = require('../models/User');
 const env = require('../config/environment');
 const { asyncHandler, AppError } = require('../utils/httpUtils');
+const { isOrgAdminRequest, isUserAdmin } = require('../utils/accessHelpers');
 const { recordAudit } = require('../services/auditService');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
 
@@ -48,6 +49,7 @@ exports.createAgenda = asyncHandler(async (req, res) => {
     pdcaStage: pdcaStage || 'CHECK',
     order: count + 1,
     suggestionStatus: 'APPROVED',
+    createdBy: req.user._id,
   });
 
   await recordAudit({
@@ -127,6 +129,13 @@ exports.approveSuggestion = asyncHandler(async (req, res) => {
   const agenda = await Agenda.findOne({ _id: req.params.id, organizationId: req.user.organizationId });
   if (!agenda) throw new AppError('Agenda item not found', 404);
 
+  if (!isOrgAdminRequest(req)) {
+    const creatorId = agenda.createdBy || (await Meeting.findById(agenda.meetingId).select('ownerId').lean())?.ownerId;
+    if (await isUserAdmin(creatorId)) {
+      throw new AppError('Forbidden: Department Heads cannot edit agendas created by an Admin', 403);
+    }
+  }
+
   agenda.suggestionStatus = 'APPROVED';
   agenda.reviewedBy = req.user._id;
   agenda.rejectionReason = '';
@@ -147,6 +156,13 @@ exports.rejectSuggestion = asyncHandler(async (req, res) => {
   const agenda = await Agenda.findOne({ _id: req.params.id, organizationId: req.user.organizationId });
   if (!agenda) throw new AppError('Agenda item not found', 404);
 
+  if (!isOrgAdminRequest(req)) {
+    const creatorId = agenda.createdBy || (await Meeting.findById(agenda.meetingId).select('ownerId').lean())?.ownerId;
+    if (await isUserAdmin(creatorId)) {
+      throw new AppError('Forbidden: Department Heads cannot edit agendas created by an Admin', 403);
+    }
+  }
+
   agenda.suggestionStatus = 'REJECTED';
   agenda.reviewedBy = req.user._id;
   agenda.rejectionReason = req.body.reason || 'Not included in this meeting';
@@ -158,6 +174,13 @@ exports.rejectSuggestion = asyncHandler(async (req, res) => {
 exports.updateAgenda = asyncHandler(async (req, res) => {
   const agenda = await Agenda.findOne({ _id: req.params.id, organizationId: req.user.organizationId });
   if (!agenda) throw new AppError('Agenda item not found', 404);
+
+  if (!isOrgAdminRequest(req)) {
+    const creatorId = agenda.createdBy || (await Meeting.findById(agenda.meetingId).select('ownerId').lean())?.ownerId;
+    if (await isUserAdmin(creatorId)) {
+      throw new AppError('Forbidden: Department Heads cannot edit agendas created by an Admin', 403);
+    }
+  }
   const oldValue = agenda.toObject();
 
   const fields = ['title', 'description', 'responsibleUserId', 'departmentId', 'expectedOutcome', 'priority', 'order', 'pdcaStage', 'status', 'suggestionStatus'];
