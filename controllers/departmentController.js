@@ -73,6 +73,28 @@ exports.updateDepartment = asyncHandler(async (req, res) => {
   res.json({ success: true, department: dept });
 });
 
+exports.deleteDepartment = asyncHandler(async (req, res) => {
+  const dept = await Department.findOne({ _id: req.params.id, organizationId: req.user.organizationId });
+  if (!dept) throw new AppError('Department not found', 404);
+
+  await User.updateMany(
+    { organizationId: req.user.organizationId, departmentId: dept._id },
+    { $set: { departmentId: null } }
+  );
+  await Department.deleteOne({ _id: dept._id, organizationId: req.user.organizationId });
+
+  await recordAudit({
+    organizationId: req.user.organizationId,
+    actorId: req.user._id,
+    action: 'DEPARTMENT_DELETED',
+    entityType: 'Department',
+    entityId: dept._id,
+    oldValue: { code: dept.code, name: dept.name },
+  });
+
+  res.json({ success: true, message: 'Department deleted' });
+});
+
 exports.listDepartmentEmployees = asyncHandler(async (req, res) => {
   const employees = await User.find({
     organizationId: req.user.organizationId,

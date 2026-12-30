@@ -491,3 +491,29 @@ exports.createFollowUpMeeting = asyncHandler(async (req, res) => {
     copiedAgendasCount: createdAgendas.length,
   });
 });
+
+exports.deleteMeeting = asyncHandler(async (req, res) => {
+  const meeting = await Meeting.findOne({ _id: req.params.id, organizationId: req.user.organizationId });
+  if (!meeting) throw new AppError('Meeting not found', 404);
+
+  await Promise.all([
+    MeetingParticipant.deleteMany({ meetingId: meeting._id }),
+    Agenda.deleteMany({ meetingId: meeting._id }),
+    Minute.deleteMany({ meetingId: meeting._id }),
+    Decision.deleteMany({ meetingId: meeting._id }),
+    Task.updateMany({ followUpMeetingIds: meeting._id }, { $pull: { followUpMeetingIds: meeting._id } }),
+  ]);
+
+  await Meeting.deleteOne({ _id: meeting._id, organizationId: req.user.organizationId });
+
+  await recordAudit({
+    organizationId: req.user.organizationId,
+    actorId: req.user._id,
+    action: 'MEETING_DELETED',
+    entityType: 'Meeting',
+    entityId: meeting._id,
+    oldValue: { meetingCode: meeting.meetingCode, title: meeting.title },
+  });
+
+  res.json({ success: true, message: 'Meeting deleted' });
+});

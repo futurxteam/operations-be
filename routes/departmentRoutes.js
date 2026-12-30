@@ -10,6 +10,7 @@ router.use(authenticate);
 router.get('/', departmentController.listDepartments);
 router.post('/', requirePermission(PERMISSIONS.DEPARTMENT_MANAGE), departmentController.createDepartment);
 router.put('/:id', requirePermission(PERMISSIONS.DEPARTMENT_MANAGE, PERMISSIONS.EISENHOWER_CONFIG), departmentController.updateDepartment);
+router.delete('/:id', requirePermission(PERMISSIONS.DEPARTMENT_MANAGE), departmentController.deleteDepartment);
 router.get('/:id/employees', departmentController.listDepartmentEmployees);
 
 module.exports = router;

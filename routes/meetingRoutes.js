@@ -12,6 +12,7 @@ router.get('/:id', requirePermission(PERMISSIONS.MEETING_VIEW), meetingControlle
 router.post('/', requirePermission(PERMISSIONS.MEETING_CREATE), meetingController.createMeeting);
 router.post('/:id/follow-up', requirePermission(PERMISSIONS.MEETING_CREATE), meetingController.createFollowUpMeeting);
 router.put('/:id', requirePermission(PERMISSIONS.MEETING_UPDATE), meetingController.updateMeeting);
+router.delete('/:id', requirePermission(PERMISSIONS.MEETING_UPDATE), meetingController.deleteMeeting);
 router.post('/:id/participants', requirePermission(PERMISSIONS.MEETING_UPDATE), meetingController.addParticipants);
 router.patch('/:id/attendance', requirePermission(PERMISSIONS.MEETING_UPDATE), meetingController.updateAttendance);
 
