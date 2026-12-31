@@ -73,9 +73,9 @@ function calculateEmployeePayroll({
         isWorkingDay: false,
         dayStatus: 'NON_WORKING',
         isManual: false,
-        checkIn: isFaculty ? '' : (att?.checkIn || ''),
-        checkOut: isFaculty ? '' : (att?.checkOut || ''),
-        workMinutes: isFaculty ? 0 : (att?.workMinutes || 0),
+        checkIn: att?.checkIn || '',
+        checkOut: att?.checkOut || '',
+        workMinutes: att?.workMinutes || 0,
         note: att?.manualOverride?.note || (isBeforeOnboard ? 'Before onboarded date' : ''),
       };
     }
@@ -88,9 +88,9 @@ function calculateEmployeePayroll({
       isWorkingDay: true,
       dayStatus: resolved.status,
       isManual: resolved.isManual,
-      checkIn: isFaculty ? '' : (att?.checkIn || ''),
-      checkOut: isFaculty ? '' : (att?.checkOut || ''),
-      workMinutes: isFaculty ? 0 : (att?.workMinutes || 0),
+      checkIn: att?.checkIn || '',
+      checkOut: att?.checkOut || '',
+      workMinutes: att?.workMinutes || 0,
       note: att?.manualOverride?.note || '',
     };
   });
