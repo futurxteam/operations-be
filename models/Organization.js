@@ -35,6 +35,7 @@ const organizationSchema = new mongoose.Schema(
         token: { type: String, default: '' },
         tokenExpiresAt: { type: Date, default: null },
         updatedAt: { type: Date, default: null },
+        lastAttendanceSyncAt: { type: Date, default: null },
       },
       attendanceSla: {
         expectedArrivalTime: { type: String, default: '09:30' },

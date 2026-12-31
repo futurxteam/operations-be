@@ -442,11 +442,43 @@ async function syncEmployeeAttendanceRange({ organizationId, fromDate, toDate, t
   return { syncedDays, matchedUsers: new Set(Array.from(grouped.values()).map((g) => String(g.userId))).size };
 }
 
+const SYNC_COOLDOWN_MS = 10 * 60 * 1000;
+
+async function syncAttendanceIfAllowed({ organizationId, fromDate, toDate, targetUserIds = null }) {
+  const org = await Organization.findById(organizationId).select('settings.hikConnectConfig.lastAttendanceSyncAt').lean();
+  const lastSyncAt = org?.settings?.hikConnectConfig?.lastAttendanceSyncAt || null;
+  const elapsed = lastSyncAt ? Date.now() - new Date(lastSyncAt).getTime() : Infinity;
+
+  if (elapsed < SYNC_COOLDOWN_MS) {
+    return {
+      synced: false,
+      skipped: true,
+      lastSyncedAt: lastSyncAt,
+      nextSyncInMinutes: Math.max(1, Math.ceil((SYNC_COOLDOWN_MS - elapsed) / 60000)),
+    };
+  }
+
+  const result = await syncEmployeeAttendanceRange({ organizationId, fromDate, toDate, targetUserIds });
+  const now = new Date();
+  await Organization.findByIdAndUpdate(organizationId, {
+    $set: { 'settings.hikConnectConfig.lastAttendanceSyncAt': now },
+  });
+
+  return {
+    synced: true,
+    skipped: false,
+    lastSyncedAt: now,
+    nextSyncInMinutes: 10,
+    ...result,
+  };
+}
+
 module.exports = {
   fetchDateAttendanceReport,
   generateAndStoreToken,
   searchHikPersons,
   syncEmployeeAttendanceRange,
+  syncAttendanceIfAllowed,
   computeSlaSummary,
   normalizeSla,
 };

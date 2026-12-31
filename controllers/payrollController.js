@@ -3,7 +3,7 @@ const User = require('../models/User');
 const EmployeeAttendance = require('../models/EmployeeAttendance');
 const { asyncHandler, AppError } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
-const { syncEmployeeAttendanceRange, normalizeSla } = require('../services/hikConnectService');
+const { syncAttendanceIfAllowed, normalizeSla } = require('../services/hikConnectService');
 
 function pad2(n) {
   return String(n).padStart(2, '0');
@@ -183,18 +183,25 @@ function calculateEmployeePayroll({ user, dates, workingSet, attByDate, halfDayS
 }
 
 exports.getPayrollSummary = asyncHandler(async (req, res) => {
-  const org = await Organization.findById(req.user.organizationId).select('settings.payrollConfig settings.attendanceSla').lean();
+  const org = await Organization.findById(req.user.organizationId)
+    .select('settings.payrollConfig settings.attendanceSla settings.hikConnectConfig.lastAttendanceSyncAt')
+    .lean();
   const payrollConfig = normalizePayrollConfig(org?.settings?.payrollConfig);
   const defaultRange = computeDefaultCycleRange(payrollConfig);
   const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '') ? req.query.from : defaultRange.fromDate;
   const toDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to || '') ? req.query.to : defaultRange.toDate;
 
-  if (req.query.autoSync !== 'false') {
-    await syncEmployeeAttendanceRange({
+  let syncInfo = {
+    synced: false,
+    skipped: false,
+    lastSyncedAt: org?.settings?.hikConnectConfig?.lastAttendanceSyncAt || null,
+  };
+  if (req.query.sync === 'true') {
+    syncInfo = await syncAttendanceIfAllowed({
       organizationId: req.user.organizationId,
       fromDate,
       toDate,
-    }).catch(() => {});
+    }).catch((err) => ({ ...syncInfo, error: err.message }));
   }
 
   const [users, attendances] = await Promise.all([
@@ -241,6 +248,7 @@ exports.getPayrollSummary = asyncHandler(async (req, res) => {
     toDate,
     payrollConfig,
     sla: normalizeSla(org?.settings?.attendanceSla),
+    syncInfo,
     employees: rows,
   });
 });
@@ -252,19 +260,26 @@ exports.getEmployeePayrollDetail = asyncHandler(async (req, res) => {
     .lean();
   if (!user) throw new AppError('Employee not found', 404);
 
-  const org = await Organization.findById(req.user.organizationId).select('settings.payrollConfig').lean();
+  const org = await Organization.findById(req.user.organizationId)
+    .select('settings.payrollConfig settings.hikConnectConfig.lastAttendanceSyncAt')
+    .lean();
   const payrollConfig = normalizePayrollConfig(org?.settings?.payrollConfig);
   const defaultRange = computeDefaultCycleRange(payrollConfig);
   const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '') ? req.query.from : defaultRange.fromDate;
   const toDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to || '') ? req.query.to : defaultRange.toDate;
 
-  if (user.biometricLink?.linked && req.query.autoSync !== 'false') {
-    await syncEmployeeAttendanceRange({
+  let syncInfo = {
+    synced: false,
+    skipped: false,
+    lastSyncedAt: org?.settings?.hikConnectConfig?.lastAttendanceSyncAt || null,
+  };
+  if (user.biometricLink?.linked && req.query.sync === 'true') {
+    syncInfo = await syncAttendanceIfAllowed({
       organizationId: req.user.organizationId,
       fromDate,
       toDate,
       targetUserIds: [user._id],
-    }).catch(() => {});
+    }).catch((err) => ({ ...syncInfo, error: err.message }));
   }
 
   const attendances = await EmployeeAttendance.find({
@@ -291,6 +306,7 @@ exports.getEmployeePayrollDetail = asyncHandler(async (req, res) => {
     fromDate,
     toDate,
     payrollConfig,
+    syncInfo,
     summary,
     calendar,
   });

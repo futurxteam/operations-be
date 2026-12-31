@@ -5,7 +5,7 @@ const { asyncHandler, AppError } = require('../utils/httpUtils');
 const {
   fetchDateAttendanceReport,
   generateAndStoreToken,
-  syncEmployeeAttendanceRange,
+  syncAttendanceIfAllowed,
   computeSlaSummary,
 } = require('../services/hikConnectService');
 
@@ -47,7 +47,7 @@ exports.generateToken = asyncHandler(async (req, res) => {
 
 exports.syncMonthAttendance = asyncHandler(async (req, res) => {
   const { month, fromDate, toDate } = getMonthRange(req.body.month || req.query.month);
-  const result = await syncEmployeeAttendanceRange({
+  const result = await syncAttendanceIfAllowed({
     organizationId: req.user.organizationId,
     fromDate: req.body.fromDate || fromDate,
     toDate: req.body.toDate || toDate,
@@ -57,7 +57,9 @@ exports.syncMonthAttendance = asyncHandler(async (req, res) => {
 
 exports.listLinkedUsersAttendance = asyncHandler(async (req, res) => {
   const { month, fromDate, toDate } = getMonthRange(req.query.month);
-  const org = await Organization.findById(req.user.organizationId).select('settings.attendanceSla').lean();
+  const org = await Organization.findById(req.user.organizationId)
+    .select('settings.attendanceSla settings.hikConnectConfig.lastAttendanceSyncAt')
+    .lean();
 
   const linkedUsers = await User.find({
     organizationId: req.user.organizationId,
@@ -69,12 +71,17 @@ exports.listLinkedUsersAttendance = asyncHandler(async (req, res) => {
     .sort({ name: 1 })
     .lean();
 
-  if (linkedUsers.length > 0 && req.query.autoSync !== 'false') {
-    await syncEmployeeAttendanceRange({
+  let syncInfo = {
+    synced: false,
+    skipped: false,
+    lastSyncedAt: org?.settings?.hikConnectConfig?.lastAttendanceSyncAt || null,
+  };
+  if (linkedUsers.length > 0 && req.query.sync === 'true') {
+    syncInfo = await syncAttendanceIfAllowed({
       organizationId: req.user.organizationId,
       fromDate,
       toDate,
-    }).catch(() => {});
+    }).catch((err) => ({ ...syncInfo, error: err.message }));
   }
 
   const records = await EmployeeAttendance.find({
@@ -99,7 +106,7 @@ exports.listLinkedUsersAttendance = asyncHandler(async (req, res) => {
     };
   });
 
-  res.json({ success: true, month, fromDate, toDate, users });
+  res.json({ success: true, month, fromDate, toDate, syncInfo, users });
 });
 
 async function buildUserAttendancePayload({ organizationId, userId, query }) {
@@ -109,10 +116,18 @@ async function buildUserAttendancePayload({ organizationId, userId, query }) {
     .lean();
   if (!user) throw new AppError('Employee not found', 404);
 
-  const org = await Organization.findById(organizationId).select('settings.attendanceSla').lean();
+  const org = await Organization.findById(organizationId)
+    .select('settings.attendanceSla settings.hikConnectConfig.lastAttendanceSyncAt')
+    .lean();
   const range = getMonthRange(query.month);
   const fromDate = query.from || range.fromDate;
   const toDate = query.to || range.toDate;
+
+  let syncInfo = {
+    synced: false,
+    skipped: false,
+    lastSyncedAt: org?.settings?.hikConnectConfig?.lastAttendanceSyncAt || null,
+  };
 
   if (!user.biometricLink?.linked) {
     return {
@@ -121,18 +136,19 @@ async function buildUserAttendancePayload({ organizationId, userId, query }) {
       month: range.month,
       fromDate,
       toDate,
+      syncInfo,
       slaSummary: computeSlaSummary([], org?.settings?.attendanceSla),
       records: [],
     };
   }
 
-  if (query.autoSync !== 'false') {
-    await syncEmployeeAttendanceRange({
+  if (query.sync === 'true') {
+    syncInfo = await syncAttendanceIfAllowed({
       organizationId,
       fromDate,
       toDate,
       targetUserIds: [user._id],
-    }).catch(() => {});
+    }).catch((err) => ({ ...syncInfo, error: err.message }));
   }
 
   const records = await EmployeeAttendance.find({
@@ -152,6 +168,7 @@ async function buildUserAttendancePayload({ organizationId, userId, query }) {
     month: range.month,
     fromDate,
     toDate,
+    syncInfo,
     slaSummary,
     records: filtered,
   };
