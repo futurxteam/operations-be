@@ -8,7 +8,7 @@ const {
   syncAttendanceIfAllowed,
   computeSlaSummary,
 } = require('../services/hikConnectService');
-const { computeCurrentCycleRange } = require('../utils/cycleUtils');
+const { computeCurrentCycleRange, computePreviousCycleRange } = require('../utils/cycleUtils');
 
 function getYesterdayIstDate() {
   const now = new Date(Date.now() + 5.5 * 3600 * 1000 - 86400 * 1000);
@@ -115,7 +115,16 @@ exports.listLinkedUsersAttendance = asyncHandler(async (req, res) => {
     };
   });
 
-  res.json({ success: true, month, fromDate, toDate, syncInfo, users });
+  res.json({
+    success: true,
+    month,
+    fromDate,
+    toDate,
+    currentCycle: cycleRange,
+    previousCycle: computePreviousCycleRange(org?.settings?.payrollConfig),
+    syncInfo,
+    users,
+  });
 });
 
 async function buildUserAttendancePayload({ organizationId, userId, query }) {
@@ -183,6 +192,8 @@ async function buildUserAttendancePayload({ organizationId, userId, query }) {
     month: range.month,
     fromDate,
     toDate,
+    currentCycle: cycleRange,
+    previousCycle: computePreviousCycleRange(org?.settings?.payrollConfig),
     syncInfo,
     slaSummary,
     records: filtered,

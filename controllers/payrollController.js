@@ -7,6 +7,8 @@ const { syncAttendanceIfAllowed, normalizeSla } = require('../services/hikConnec
 
 const {
   normalizePayrollConfig,
+  computeCurrentCycleRange,
+  computePreviousCycleRange,
   computeCompletedCycleRange: computeDefaultCycleRange,
   enumerateDates,
 } = require('../utils/cycleUtils');
@@ -168,6 +170,8 @@ exports.getPayrollSummary = asyncHandler(async (req, res) => {
     success: true,
     fromDate,
     toDate,
+    currentCycle: computeCurrentCycleRange(payrollConfig),
+    previousCycle: computePreviousCycleRange(payrollConfig),
     payrollConfig,
     sla: normalizeSla(org?.settings?.attendanceSla),
     syncInfo,
@@ -227,6 +231,8 @@ exports.getEmployeePayrollDetail = asyncHandler(async (req, res) => {
     user,
     fromDate,
     toDate,
+    currentCycle: computeCurrentCycleRange(payrollConfig),
+    previousCycle: computePreviousCycleRange(payrollConfig),
     payrollConfig,
     syncInfo,
     summary,

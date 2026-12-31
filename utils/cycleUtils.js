@@ -127,9 +127,35 @@ function enumerateDates(fromDate, toDate) {
   return out;
 }
 
+function computePreviousCycleRange(payrollConfig) {
+  const cfg = normalizePayrollConfig(payrollConfig);
+  const cur = computeCurrentCycleRange(cfg);
+  const [y, m] = cur.fromDate.split('-').map(Number);
+
+  let prevStartY = y;
+  let prevStartM = m - 1;
+  if (prevStartM === 0) {
+    prevStartM = 12;
+    prevStartY -= 1;
+  }
+
+  if (cfg.cycleStartDay < cfg.cycleEndDay) {
+    return {
+      fromDate: formatUtcDate(prevStartY, prevStartM, clampDay(prevStartY, prevStartM, cfg.cycleStartDay)),
+      toDate: formatUtcDate(prevStartY, prevStartM, clampDay(prevStartY, prevStartM, cfg.cycleEndDay)),
+    };
+  }
+
+  return {
+    fromDate: formatUtcDate(prevStartY, prevStartM, clampDay(prevStartY, prevStartM, cfg.cycleStartDay)),
+    toDate: formatUtcDate(y, m, clampDay(y, m, cfg.cycleEndDay)),
+  };
+}
+
 module.exports = {
   normalizePayrollConfig,
   computeCurrentCycleRange,
+  computePreviousCycleRange,
   computeCompletedCycleRange,
   enumerateDates,
 };

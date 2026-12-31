@@ -7,7 +7,7 @@ const Notification = require('../models/Notification');
 const { asyncHandler, AppError } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 const { computeSlaSummary } = require('../services/hikConnectService');
-const { normalizePayrollConfig, computeCurrentCycleRange, enumerateDates } = require('../utils/cycleUtils');
+const { normalizePayrollConfig, computeCurrentCycleRange, computePreviousCycleRange, enumerateDates } = require('../utils/cycleUtils');
 
 function isAdminUser(req) {
   return Boolean(
@@ -84,8 +84,11 @@ exports.getMyWorkAndLeave = asyncHandler(async (req, res) => {
 
   const payrollConfig = normalizePayrollConfig(org?.settings?.payrollConfig);
   const currentCycle = computeCurrentCycleRange(payrollConfig);
+  const previousCycle = computePreviousCycleRange(payrollConfig);
+  const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '') ? req.query.from : currentCycle.fromDate;
+  const toDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to || '') ? req.query.to : currentCycle.toDate;
   const workingSet = new Set(payrollConfig.workingDays);
-  const cycleDates = enumerateDates(currentCycle.fromDate, currentCycle.toDate);
+  const cycleDates = enumerateDates(fromDate, toDate);
   const totalWorkingDays = cycleDates.filter((d) => workingSet.has(d.weekday)).length;
 
   const [user, records, leaves, paidLeaveBalance] = await Promise.all([
@@ -96,7 +99,7 @@ exports.getMyWorkAndLeave = asyncHandler(async (req, res) => {
     EmployeeAttendance.find({
       organizationId: req.user.organizationId,
       userId: req.user._id,
-      date: { $gte: currentCycle.fromDate, $lte: currentCycle.toDate },
+      date: { $gte: fromDate, $lte: toDate },
     })
       .sort({ date: -1 })
       .lean(),
@@ -123,6 +126,8 @@ exports.getMyWorkAndLeave = asyncHandler(async (req, res) => {
     success: true,
     user,
     currentCycle,
+    previousCycle,
+    viewRange: { fromDate, toDate },
     payrollConfig,
     totalWorkingDays,
     slaSummary,
