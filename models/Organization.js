@@ -36,6 +36,18 @@ const organizationSchema = new mongoose.Schema(
         tokenExpiresAt: { type: Date, default: null },
         updatedAt: { type: Date, default: null },
       },
+      attendanceSla: {
+        expectedArrivalTime: { type: String, default: '09:30' },
+        graceMinutes: { type: Number, default: 15 },
+        expectedWorkHours: { type: Number, default: 8 },
+        halfDayHours: { type: Number, default: 4 },
+      },
+      payrollConfig: {
+        workingDays: { type: [Number], default: [1, 2, 3, 4, 5, 6] }, // 0=Sun..6=Sat
+        cycleStartDay: { type: Number, default: 25, min: 1, max: 31 },
+        cycleEndDay: { type: Number, default: 25, min: 1, max: 31 },
+        halfDaySalaryPercent: { type: Number, default: 50, min: 0, max: 100 },
+      },
     },
     isActive: { type: Boolean, default: true },
   },

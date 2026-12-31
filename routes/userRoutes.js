@@ -9,6 +9,7 @@ router.use(authenticate);
 
 router.get('/lms-faculty-lookup', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE), userController.lookupLmsFaculty);
 router.get('/sales-lookup', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE), userController.lookupSalesEmployee);
+router.get('/biometric-lookup', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE), userController.lookupBiometricPerson);
 router.get('/', userController.listUsers);
 router.post('/', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE), userController.createUser);
 router.put('/:id', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE), userController.updateUser);

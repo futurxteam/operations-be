@@ -6,6 +6,7 @@ const env = require('../config/environment');
 const { asyncHandler, AppError, parsePagination, buildPageMeta } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 const { eventBus, DOMAIN_EVENTS } = require('../utils/eventBus');
+const { searchHikPersons, syncEmployeeAttendanceRange } = require('../services/hikConnectService');
 
 exports.listUsers = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req.query);
@@ -53,7 +54,7 @@ function splitNameFields(name = '', firstName = '', lastName = '') {
 }
 
 exports.createUser = asyncHandler(async (req, res) => {
-  const { employeeId, firstName, lastName, name, email, password, designation, departmentId, reportingManagerId, roleIds, employeeType, lmsLink, salesLink } = req.body;
+  const { employeeId, firstName, lastName, name, email, password, designation, departmentId, reportingManagerId, roleIds, employeeType, monthlySalary, lmsLink, salesLink, biometricLink } = req.body;
   const resolvedNames = splitNameFields(name, firstName, lastName);
   if (!resolvedNames.name || !email || !password) {
     throw new AppError('name (or firstName), email, and password are required', 400);
@@ -82,10 +83,12 @@ exports.createUser = asyncHandler(async (req, res) => {
     name: resolvedNames.name,
     email: email.toLowerCase().trim(),
     passwordHash,
-    designation: designation || (employeeType === 'FACULTY' ? 'Faculty' : 'Employee'),
-    employeeType: employeeType === 'FACULTY' ? 'FACULTY' : 'STAFF',
+    designation: designation || (employeeType === 'FACULTY' ? 'Faculty' : employeeType === 'HR' ? 'HR' : 'Employee'),
+    employeeType: ['FACULTY', 'HR'].includes(employeeType) ? employeeType : 'STAFF',
+    monthlySalary: Number(monthlySalary) > 0 ? Number(monthlySalary) : 0,
     lmsLink: lmsLink || { linked: false },
     salesLink: salesLink || { linked: false },
+    biometricLink: biometricLink || { linked: false },
     departmentId: departmentId || null,
     reportingManagerId: reportingManagerId || null,
     roleIds: roleIds || [],
@@ -137,7 +140,8 @@ exports.updateUser = asyncHandler(async (req, res) => {
     status: user.status,
   };
 
-  const { firstName, lastName, name, designation, departmentId, reportingManagerId, roleIds, status, password, employeeType, lmsLink, salesLink } = req.body;
+  const { firstName, lastName, name, designation, departmentId, reportingManagerId, roleIds, status, password, employeeType, monthlySalary, lmsLink, salesLink, biometricLink } = req.body;
+  const wasBiometricLinked = Boolean(user.biometricLink?.linked);
   if (firstName !== undefined || lastName !== undefined || name !== undefined) {
     const resolvedNames = splitNameFields(
       name !== undefined ? name : user.name,
@@ -151,9 +155,11 @@ exports.updateUser = asyncHandler(async (req, res) => {
     }
   }
   if (designation !== undefined) user.designation = designation;
-  if (employeeType !== undefined) user.employeeType = employeeType === 'FACULTY' ? 'FACULTY' : 'STAFF';
+  if (employeeType !== undefined) user.employeeType = ['FACULTY', 'HR'].includes(employeeType) ? employeeType : 'STAFF';
+  if (monthlySalary !== undefined) user.monthlySalary = Math.max(0, Number(monthlySalary) || 0);
   if (lmsLink !== undefined) user.lmsLink = lmsLink;
   if (salesLink !== undefined) user.salesLink = salesLink;
+  if (biometricLink !== undefined) user.biometricLink = biometricLink;
   if (departmentId !== undefined) user.departmentId = departmentId || null;
   if (reportingManagerId !== undefined) user.reportingManagerId = reportingManagerId || null;
   if (roleIds !== undefined) user.roleIds = roleIds;
@@ -163,6 +169,19 @@ exports.updateUser = asyncHandler(async (req, res) => {
   }
 
   await user.save();
+
+  if (user.biometricLink?.linked && (!wasBiometricLinked || biometricLink)) {
+    const nowIst = new Date(Date.now() + 5.5 * 3600 * 1000);
+    const monthStr = nowIst.toISOString().slice(0, 7);
+    const fromDate = `${monthStr}-01`;
+    const toDate = nowIst.toISOString().slice(0, 10);
+    syncEmployeeAttendanceRange({
+      organizationId: req.user.organizationId,
+      fromDate,
+      toDate,
+      targetUserIds: [user._id],
+    }).catch(() => {});
+  }
 
   if (user.departmentId && (user.roleIds || []).length > 0) {
     const deptHeadRole = await Role.findOne({ _id: { $in: user.roleIds }, slug: 'department_head' }).select('_id');
@@ -313,4 +332,13 @@ exports.lookupSalesEmployee = asyncHandler(async (req, res) => {
         }
       : null,
   });
+});
+
+exports.lookupBiometricPerson = asyncHandler(async (req, res) => {
+  const q = String(req.query.q || req.query.search || '').trim();
+  const persons = await searchHikPersons({
+    organizationId: req.user.organizationId,
+    query: q,
+  });
+  res.json({ success: true, persons });
 });

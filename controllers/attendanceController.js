@@ -1,9 +1,29 @@
-const { asyncHandler } = require('../utils/httpUtils');
-const { fetchDateAttendanceReport, generateAndStoreToken } = require('../services/hikConnectService');
+const Organization = require('../models/Organization');
+const User = require('../models/User');
+const EmployeeAttendance = require('../models/EmployeeAttendance');
+const { asyncHandler, AppError } = require('../utils/httpUtils');
+const {
+  fetchDateAttendanceReport,
+  generateAndStoreToken,
+  syncEmployeeAttendanceRange,
+  computeSlaSummary,
+} = require('../services/hikConnectService');
 
 function getYesterdayIstDate() {
   const now = new Date(Date.now() + 5.5 * 3600 * 1000 - 86400 * 1000);
   return now.toISOString().slice(0, 10);
+}
+
+function getMonthRange(monthStr) {
+  const nowIst = new Date(Date.now() + 5.5 * 3600 * 1000);
+  const targetMonth = /^\d{4}-\d{2}$/.test(monthStr || '') ? monthStr : nowIst.toISOString().slice(0, 7);
+  const [y, m] = targetMonth.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return {
+    month: targetMonth,
+    fromDate: `${targetMonth}-01`,
+    toDate: `${targetMonth}-${String(lastDay).padStart(2, '0')}`,
+  };
 }
 
 exports.getAttendanceReport = asyncHandler(async (req, res) => {
@@ -23,4 +43,134 @@ exports.generateToken = asyncHandler(async (req, res) => {
     tokenExpiresAt: result.tokenExpiresAt,
     message: `Hik-Connect token generated. Valid till ${new Date(result.tokenExpiresAt).toLocaleString()}`,
   });
+});
+
+exports.syncMonthAttendance = asyncHandler(async (req, res) => {
+  const { month, fromDate, toDate } = getMonthRange(req.body.month || req.query.month);
+  const result = await syncEmployeeAttendanceRange({
+    organizationId: req.user.organizationId,
+    fromDate: req.body.fromDate || fromDate,
+    toDate: req.body.toDate || toDate,
+  });
+  res.json({ success: true, month, ...result });
+});
+
+exports.listLinkedUsersAttendance = asyncHandler(async (req, res) => {
+  const { month, fromDate, toDate } = getMonthRange(req.query.month);
+  const org = await Organization.findById(req.user.organizationId).select('settings.attendanceSla').lean();
+
+  const linkedUsers = await User.find({
+    organizationId: req.user.organizationId,
+    'biometricLink.linked': true,
+    status: 'ACTIVE',
+  })
+    .populate('departmentId', 'name code')
+    .select('employeeId name email designation departmentId biometricLink')
+    .sort({ name: 1 })
+    .lean();
+
+  if (linkedUsers.length > 0 && req.query.autoSync !== 'false') {
+    await syncEmployeeAttendanceRange({
+      organizationId: req.user.organizationId,
+      fromDate,
+      toDate,
+    }).catch(() => {});
+  }
+
+  const records = await EmployeeAttendance.find({
+    organizationId: req.user.organizationId,
+    userId: { $in: linkedUsers.map((u) => u._id) },
+    date: { $gte: fromDate, $lte: toDate },
+  }).lean();
+
+  const byUser = new Map();
+  for (const r of records) {
+    const k = String(r.userId);
+    if (!byUser.has(k)) byUser.set(k, []);
+    byUser.get(k).push(r);
+  }
+
+  const users = linkedUsers.map((u) => {
+    const userRecords = byUser.get(String(u._id)) || [];
+    const summary = computeSlaSummary(userRecords, org?.settings?.attendanceSla);
+    return {
+      ...u,
+      summary,
+    };
+  });
+
+  res.json({ success: true, month, fromDate, toDate, users });
+});
+
+async function buildUserAttendancePayload({ organizationId, userId, query }) {
+  const user = await User.findOne({ _id: userId, organizationId })
+    .populate('departmentId', 'name code')
+    .select('employeeId name email designation departmentId biometricLink')
+    .lean();
+  if (!user) throw new AppError('Employee not found', 404);
+
+  const org = await Organization.findById(organizationId).select('settings.attendanceSla').lean();
+  const range = getMonthRange(query.month);
+  const fromDate = query.from || range.fromDate;
+  const toDate = query.to || range.toDate;
+
+  if (!user.biometricLink?.linked) {
+    return {
+      linked: false,
+      user,
+      month: range.month,
+      fromDate,
+      toDate,
+      slaSummary: computeSlaSummary([], org?.settings?.attendanceSla),
+      records: [],
+    };
+  }
+
+  if (query.autoSync !== 'false') {
+    await syncEmployeeAttendanceRange({
+      organizationId,
+      fromDate,
+      toDate,
+      targetUserIds: [user._id],
+    }).catch(() => {});
+  }
+
+  const records = await EmployeeAttendance.find({
+    organizationId,
+    userId: user._id,
+    date: { $gte: fromDate, $lte: toDate },
+  })
+    .sort({ date: -1 })
+    .lean();
+
+  const slaSummary = computeSlaSummary(records, org?.settings?.attendanceSla);
+  const filtered = query.status ? records.filter((r) => r.status === query.status) : records;
+
+  return {
+    linked: true,
+    user,
+    month: range.month,
+    fromDate,
+    toDate,
+    slaSummary,
+    records: filtered,
+  };
+}
+
+exports.getUserAttendance = asyncHandler(async (req, res) => {
+  const payload = await buildUserAttendancePayload({
+    organizationId: req.user.organizationId,
+    userId: req.params.userId,
+    query: req.query,
+  });
+  res.json({ success: true, ...payload });
+});
+
+exports.getMyAttendance = asyncHandler(async (req, res) => {
+  const payload = await buildUserAttendancePayload({
+    organizationId: req.user.organizationId,
+    userId: req.user._id,
+    query: req.query,
+  });
+  res.json({ success: true, ...payload });
 });

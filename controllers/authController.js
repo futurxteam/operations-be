@@ -41,6 +41,7 @@ function formatUserResponse(user) {
     permissions: Array.from(perms),
     scope,
     status: user.status,
+    employeeType: user.employeeType || 'STAFF',
     isSystemAdmin: user.isSystemAdmin,
   };
 }
