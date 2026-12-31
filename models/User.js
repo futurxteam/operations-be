@@ -19,6 +19,7 @@ const userSchema = new mongoose.Schema(
     gender: { type: String, enum: ['MALE', 'FEMALE', 'OTHER', ''], default: '' },
     onboardedDate: { type: Date, default: null },
     monthlySalary: { type: Number, default: 0, min: 0 },
+    payrollSkipAttendance: { type: Boolean, default: false },
     lmsLink: {
       linked: { type: Boolean, default: false },
       lmsFacultyId: { type: String, default: null },

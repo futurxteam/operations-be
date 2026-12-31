@@ -114,19 +114,23 @@ function calculateEmployeePayroll({
   });
 
   const monthlySalary = Number(user.monthlySalary || 0);
+  const skipAttendance = Boolean(user.payrollSkipAttendance);
   // Fixed 30-day salary calculation; unpaid leaves & half-day rates deducted from working days pay
   const perDaySalary = monthlySalary / 30;
-  const deductionDays = absentDays + halfDays * (1 - halfDaySalaryPercent / 100);
+  const deductionDays = skipAttendance ? 0 : absentDays + halfDays * (1 - halfDaySalaryPercent / 100);
   const payableDays = Math.max(0, 30 - deductionDays);
-  const baseReceivableSalary = forwardedToNextCycle
+  const baseReceivableSalary = skipAttendance
+    ? monthlySalary
+    : forwardedToNextCycle
     ? 0
     : Math.max(0, Math.round(monthlySalary - deductionDays * perDaySalary));
-  const receivableSalary = baseReceivableSalary + (forwardedToNextCycle ? 0 : Number(overtimePay || 0));
+  const receivableSalary = baseReceivableSalary + (forwardedToNextCycle && !skipAttendance ? 0 : Number(overtimePay || 0));
 
   return {
     calendar,
     summary: {
       monthlySalary,
+      payrollSkipAttendance: skipAttendance,
       totalWorkingDays,
       presentDays,
       paidLeaveDays,
@@ -138,8 +142,8 @@ function calculateEmployeePayroll({
       payableDays: Number(payableDays.toFixed(2)),
       perDaySalary: Math.round(perDaySalary),
       overtimeClasses: Number(overtimeClasses || 0),
-      overtimePay: forwardedToNextCycle ? 0 : Number(overtimePay || 0),
-      forwardedToNextCycle,
+      overtimePay: forwardedToNextCycle && !skipAttendance ? 0 : Number(overtimePay || 0),
+      forwardedToNextCycle: skipAttendance ? false : forwardedToNextCycle,
       onboardedDate: onboardStr,
       minOnboardingDays,
       receivableSalary,
@@ -172,7 +176,7 @@ exports.getPayrollSummary = asyncHandler(async (req, res) => {
   const [users, attendances, overtimeReqs] = await Promise.all([
     User.find({ organizationId: req.user.organizationId, status: 'ACTIVE' })
       .populate('departmentId', 'name code')
-      .select('employeeId name email designation employeeType employmentStatus gender onboardedDate monthlySalary departmentId biometricLink')
+      .select('employeeId name email designation employeeType employmentStatus gender onboardedDate monthlySalary payrollSkipAttendance departmentId biometricLink')
       .sort({ name: 1 })
       .lean(),
     EmployeeAttendance.find({
@@ -240,7 +244,7 @@ exports.getPayrollSummary = asyncHandler(async (req, res) => {
 exports.getEmployeePayrollDetail = asyncHandler(async (req, res) => {
   const user = await User.findOne({ _id: req.params.userId, organizationId: req.user.organizationId })
     .populate('departmentId', 'name code')
-    .select('employeeId name email designation employeeType employmentStatus gender onboardedDate monthlySalary departmentId biometricLink')
+    .select('employeeId name email designation employeeType employmentStatus gender onboardedDate monthlySalary payrollSkipAttendance departmentId biometricLink')
     .lean();
   if (!user) throw new AppError('Employee not found', 404);
 
@@ -316,11 +320,15 @@ exports.getEmployeePayrollDetail = asyncHandler(async (req, res) => {
 
 exports.updateEmployeeSalary = asyncHandler(async (req, res) => {
   const monthlySalary = Math.max(0, Number(req.body.monthlySalary) || 0);
+  const updateFields = { monthlySalary };
+  if (req.body.payrollSkipAttendance !== undefined) {
+    updateFields.payrollSkipAttendance = Boolean(req.body.payrollSkipAttendance);
+  }
   const user = await User.findOneAndUpdate(
     { _id: req.params.userId, organizationId: req.user.organizationId },
-    { $set: { monthlySalary } },
+    { $set: updateFields },
     { new: true }
-  ).select('employeeId name monthlySalary');
+  ).select('employeeId name monthlySalary payrollSkipAttendance');
   if (!user) throw new AppError('Employee not found', 404);
 
   await recordAudit({
@@ -329,7 +337,7 @@ exports.updateEmployeeSalary = asyncHandler(async (req, res) => {
     action: 'EMPLOYEE_SALARY_UPDATED',
     entityType: 'User',
     entityId: user._id,
-    newValue: { monthlySalary },
+    newValue: updateFields,
   });
 
   res.json({ success: true, user });
