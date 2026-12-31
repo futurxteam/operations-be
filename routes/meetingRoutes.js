@@ -16,4 +16,9 @@ router.delete('/:id', requirePermission(PERMISSIONS.MEETING_UPDATE), meetingCont
 router.post('/:id/participants', requirePermission(PERMISSIONS.MEETING_UPDATE), meetingController.addParticipants);
 router.patch('/:id/attendance', requirePermission(PERMISSIONS.MEETING_UPDATE), meetingController.updateAttendance);
 
+// PeerJS video room signaling & peer discovery
+router.post('/:id/video-room/join', requirePermission(PERMISSIONS.MEETING_VIEW), meetingController.joinVideoRoom);
+router.get('/:id/video-room/peers', requirePermission(PERMISSIONS.MEETING_VIEW), meetingController.getVideoRoomPeers);
+router.post('/:id/video-room/leave', requirePermission(PERMISSIONS.MEETING_VIEW), meetingController.leaveVideoRoom);
+
 module.exports = router;

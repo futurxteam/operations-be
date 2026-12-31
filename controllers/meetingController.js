@@ -108,7 +108,7 @@ exports.createMeeting = asyncHandler(async (req, res) => {
   const {
     title, description, meetingType, meetingLevel, taskReviewPolicy, defaultReviewerId,
     date, startTime, endTime, durationMinutes, isRecurring, recurrence,
-    departmentIds, participantIds, associatedObjectives, meetingProvider, initialAgendas,
+    departmentIds, participantIds, associatedObjectives, meetingProvider, useVideoConference, initialAgendas,
     sendEmailOnCreate = true,
   } = req.body;
 
@@ -136,6 +136,8 @@ exports.createMeeting = asyncHandler(async (req, res) => {
 
   const count = await Meeting.countDocuments({ organizationId: req.user.organizationId });
   const meetingCode = `MTG-${String(count + 1).padStart(4, '0')}`;
+  const enablePeerVideo = Boolean(useVideoConference) || meetingProvider === 'PEERJS';
+  const resolvedProvider = enablePeerVideo ? 'PEERJS' : (meetingProvider || 'INTERNAL');
 
   const meeting = await Meeting.create({
     organizationId: req.user.organizationId,
@@ -155,8 +157,14 @@ exports.createMeeting = asyncHandler(async (req, res) => {
     ownerId: req.user._id,
     departmentIds: departmentIds || [],
     associatedObjectives: associatedObjectives || [],
-    meetingProvider: meetingProvider || 'INTERNAL',
+    meetingProvider: resolvedProvider,
   });
+
+  if (resolvedProvider === 'PEERJS') {
+    meeting.externalMeetingId = `futurx-${meetingCode.toLowerCase()}-${String(meeting._id).slice(-6)}`;
+    meeting.meetingJoinUrl = `${getPrimaryClientBase()}/meetings/${meeting._id}?video=1`;
+    await meeting.save();
+  }
 
   const uniqueParticipants = new Set([String(req.user._id), ...(participantIds || []).map(String)]);
   await MeetingParticipant.insertMany(
@@ -251,6 +259,16 @@ exports.updateMeeting = asyncHandler(async (req, res) => {
   ];
   for (const field of updatable) {
     if (req.body[field] !== undefined) meeting[field] = req.body[field];
+  }
+  if (req.body.useVideoConference === true) {
+    meeting.meetingProvider = 'PEERJS';
+    if (!meeting.externalMeetingId) {
+      meeting.externalMeetingId = `futurx-${String(meeting.meetingCode || 'mtg').toLowerCase()}-${String(meeting._id).slice(-6)}`;
+    }
+    meeting.meetingJoinUrl = `${getPrimaryClientBase()}/meetings/${meeting._id}?video=1`;
+  } else if (req.body.useVideoConference === false && meeting.meetingProvider === 'PEERJS') {
+    meeting.meetingProvider = 'INTERNAL';
+    meeting.meetingJoinUrl = null;
   }
   await meeting.save();
 
@@ -516,4 +534,77 @@ exports.deleteMeeting = asyncHandler(async (req, res) => {
   });
 
   res.json({ success: true, message: 'Meeting deleted' });
+});
+
+// In-memory PeerJS room registry (meetingId -> Map<peerId, peerMeta>)
+const videoRooms = new Map();
+const PEER_TTL_MS = 45 * 1000;
+
+function getActiveRoomPeers(meetingId) {
+  const key = String(meetingId);
+  const room = videoRooms.get(key);
+  if (!room) return [];
+  const now = Date.now();
+  for (const [pid, meta] of room.entries()) {
+    if (now - meta.lastSeenAt > PEER_TTL_MS) {
+      room.delete(pid);
+    }
+  }
+  return Array.from(room.values());
+}
+
+exports.joinVideoRoom = asyncHandler(async (req, res) => {
+  const meeting = await Meeting.findOne({ _id: req.params.id, organizationId: req.user.organizationId })
+    .select('_id meetingCode title meetingProvider externalMeetingId meetingJoinUrl')
+    .lean();
+  if (!meeting) throw new AppError('Meeting not found', 404);
+
+  const peerId = String(req.body.peerId || '').trim();
+  if (!peerId) throw new AppError('peerId is required', 400);
+
+  const key = String(meeting._id);
+  if (!videoRooms.has(key)) videoRooms.set(key, new Map());
+  const room = videoRooms.get(key);
+
+  room.set(peerId, {
+    peerId,
+    userId: String(req.user._id),
+    name: req.user.name || 'Participant',
+    designation: req.user.designation || '',
+    lastSeenAt: Date.now(),
+  });
+
+  const peers = getActiveRoomPeers(key).filter((p) => p.peerId !== peerId);
+  res.json({
+    success: true,
+    roomCode: meeting.externalMeetingId || `futurx-${meeting.meetingCode}`,
+    joinUrl: meeting.meetingJoinUrl || `${getPrimaryClientBase()}/meetings/${meeting._id}?video=1`,
+    peers,
+  });
+});
+
+exports.getVideoRoomPeers = asyncHandler(async (req, res) => {
+  const meeting = await Meeting.findOne({ _id: req.params.id, organizationId: req.user.organizationId })
+    .select('_id')
+    .lean();
+  if (!meeting) throw new AppError('Meeting not found', 404);
+
+  const myPeerId = String(req.query.peerId || '');
+  if (myPeerId) {
+    const room = videoRooms.get(String(meeting._id));
+    if (room?.has(myPeerId)) {
+      room.get(myPeerId).lastSeenAt = Date.now();
+    }
+  }
+  const peers = getActiveRoomPeers(meeting._id).filter((p) => !myPeerId || p.peerId !== myPeerId);
+  res.json({ success: true, peers });
+});
+
+exports.leaveVideoRoom = asyncHandler(async (req, res) => {
+  const key = String(req.params.id);
+  const peerId = String(req.body.peerId || '').trim();
+  if (peerId && videoRooms.has(key)) {
+    videoRooms.get(key).delete(peerId);
+  }
+  res.json({ success: true });
 });

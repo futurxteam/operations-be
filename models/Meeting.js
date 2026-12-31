@@ -32,7 +32,7 @@ const meetingSchema = new mongoose.Schema(
     departmentIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Department' }],
     associatedObjectives: [{ type: String }],
     status: { type: String, enum: ['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'], default: 'SCHEDULED' },
-    meetingProvider: { type: String, enum: ['INTERNAL', 'ZOOM', 'GOOGLE_MEET', 'MICROSOFT_TEAMS'], default: 'INTERNAL' },
+    meetingProvider: { type: String, enum: ['INTERNAL', 'PEERJS', 'ZOOM', 'GOOGLE_MEET', 'MICROSOFT_TEAMS'], default: 'INTERNAL' },
     externalMeetingId: { type: String, default: null },
     meetingJoinUrl: { type: String, default: null },
     recordingUrl: { type: String, default: null },
