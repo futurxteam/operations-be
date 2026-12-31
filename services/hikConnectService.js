@@ -298,14 +298,14 @@ async function searchHikPersons({ organizationId, query = '' }) {
   }
 
   const mapped = all.map((item) => {
-    const b = item.baseInfo || item;
+    const b = item.personInfo || item.baseInfo || item;
     const name = `${b.firstName || ''} ${b.lastName || ''}`.trim() || b.personName || 'Unknown';
     return {
       hikPersonId: String(b.personId || item.personId || item.id || ''),
       personCode: String(b.personCode || ''),
       name,
       group: String(b.fullPath || b.groupName || '').trim(),
-      phone: String(b.phoneNum || ''),
+      phone: String(b.phone || b.phoneNum || ''),
       email: String(b.email || ''),
     };
   });
