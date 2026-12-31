@@ -14,6 +14,7 @@ router.get('/my', attendanceController.getMyAttendance);
 router.get('/report', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE, PERMISSIONS.ORG_MANAGE), attendanceController.getAttendanceReport);
 router.post('/sync', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE, PERMISSIONS.ORG_MANAGE), attendanceController.syncMonthAttendance);
 router.get('/linked-users', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE, PERMISSIONS.ORG_MANAGE), attendanceController.listLinkedUsersAttendance);
+router.get('/linked-users/export', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE, PERMISSIONS.ORG_MANAGE), attendanceController.exportLinkedUsersAttendance);
 router.get('/user/:userId', requirePermission(PERMISSIONS.EMPLOYEE_MANAGE, PERMISSIONS.ORG_MANAGE), attendanceController.getUserAttendance);
 router.post('/token/generate', requirePermission(PERMISSIONS.ORG_MANAGE), attendanceController.generateToken);
 

@@ -1,3 +1,4 @@
+const ExcelJS = require('exceljs');
 const Organization = require('../models/Organization');
 const User = require('../models/User');
 const EmployeeAttendance = require('../models/EmployeeAttendance');
@@ -125,6 +126,134 @@ exports.listLinkedUsersAttendance = asyncHandler(async (req, res) => {
     syncInfo,
     users,
   });
+});
+
+function formatMins(mins = 0) {
+  const m = Math.max(0, Number(mins) || 0);
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+exports.exportLinkedUsersAttendance = asyncHandler(async (req, res) => {
+  const org = await Organization.findById(req.user.organizationId)
+    .select('settings.attendanceSla settings.payrollConfig')
+    .lean();
+  const cycleRange = computeCurrentCycleRange(org?.settings?.payrollConfig);
+  const monthRange = req.query.month ? getMonthRange(req.query.month) : null;
+  const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '')
+    ? req.query.from
+    : (monthRange ? monthRange.fromDate : cycleRange.fromDate);
+  const toDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to || '')
+    ? req.query.to
+    : (monthRange ? monthRange.toDate : cycleRange.toDate);
+
+  const q = String(req.query.search || '').trim().toLowerCase();
+
+  const linkedUsersRaw = await User.find({
+    organizationId: req.user.organizationId,
+    'biometricLink.linked': true,
+    status: 'ACTIVE',
+  })
+    .populate('departmentId', 'name code')
+    .select('employeeId name email designation employeeType departmentId biometricLink')
+    .sort({ name: 1 })
+    .lean();
+
+  const linkedUsers = linkedUsersRaw.filter(
+    (u) =>
+      !q ||
+      u.name?.toLowerCase().includes(q) ||
+      u.employeeId?.toLowerCase().includes(q) ||
+      u.departmentId?.name?.toLowerCase().includes(q) ||
+      u.biometricLink?.personCode?.toLowerCase().includes(q)
+  );
+
+  const records = await EmployeeAttendance.find({
+    organizationId: req.user.organizationId,
+    userId: { $in: linkedUsers.map((u) => u._id) },
+    date: { $gte: fromDate, $lte: toDate },
+  })
+    .sort({ date: -1 })
+    .lean();
+
+  const byUser = new Map();
+  for (const r of records) {
+    const k = String(r.userId);
+    if (!byUser.has(k)) byUser.set(k, []);
+    byUser.get(k).push(r);
+  }
+
+  const userMap = new Map(linkedUsers.map((u) => [String(u._id), u]));
+
+  const wb = new ExcelJS.Workbook();
+  const summarySheet = wb.addWorksheet('Summary');
+  summarySheet.columns = [
+    { header: 'Emp ID', key: 'empId', width: 12 },
+    { header: 'Employee', key: 'name', width: 24 },
+    { header: 'Designation', key: 'designation', width: 20 },
+    { header: 'Department', key: 'department', width: 18 },
+    { header: 'Biometric Code', key: 'code', width: 16 },
+    { header: 'Days Punched', key: 'daysPunched', width: 14 },
+    { header: 'On-Time SLA %', key: 'sla', width: 15 },
+    { header: 'Avg Work', key: 'avgWork', width: 14 },
+    { header: 'Late / Single', key: 'lateSingle', width: 14 },
+  ];
+  summarySheet.getRow(1).font = { bold: true };
+
+  for (const u of linkedUsers) {
+    const userRecords = byUser.get(String(u._id)) || [];
+    const s = computeSlaSummary(userRecords, org?.settings?.attendanceSla);
+    const isFaculty = u.employeeType === 'FACULTY';
+    summarySheet.addRow({
+      empId: u.employeeId,
+      name: u.name,
+      designation: u.designation || '—',
+      department: u.departmentId?.name || '—',
+      code: u.biometricLink?.personCode || '—',
+      daysPunched: s.daysPunched,
+      sla: isFaculty ? '—' : `${s.onTimeRate}%`,
+      avgWork: formatMins(s.avgWorkMinutes),
+      lateSingle: isFaculty ? '—' : s.lateDays + s.singlePunchDays,
+    });
+  }
+
+  const logsSheet = wb.addWorksheet('Daily Logs');
+  logsSheet.columns = [
+    { header: 'Date', key: 'date', width: 14 },
+    { header: 'Emp ID', key: 'empId', width: 12 },
+    { header: 'Employee', key: 'name', width: 24 },
+    { header: 'Department', key: 'department', width: 18 },
+    { header: 'Check-In (IST)', key: 'checkIn', width: 15 },
+    { header: 'Check-Out (IST)', key: 'checkOut', width: 15 },
+    { header: 'Work Duration', key: 'workDuration', width: 15 },
+    { header: 'Late (mins)', key: 'lateMinutes', width: 13 },
+    { header: 'Status', key: 'status', width: 14 },
+    { header: 'Punches', key: 'punches', width: 10 },
+    { header: 'Device', key: 'device', width: 18 },
+  ];
+  logsSheet.getRow(1).font = { bold: true };
+
+  for (const r of records) {
+    const u = userMap.get(String(r.userId));
+    const isFaculty = u?.employeeType === 'FACULTY';
+    logsSheet.addRow({
+      date: r.date,
+      empId: u?.employeeId || '—',
+      name: u?.name || '—',
+      department: u?.departmentId?.name || '—',
+      checkIn: r.checkIn || '—',
+      checkOut: r.checkOut || '—',
+      workDuration: formatMins(r.workMinutes),
+      lateMinutes: isFaculty ? '—' : (r.lateMinutes || 0),
+      status: isFaculty ? '—' : (r.status || '—'),
+      punches: r.punchCount || 0,
+      device: r.device || '—',
+    });
+  }
+
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="attendance-${fromDate}-to-${toDate}.xlsx"`);
+  await wb.xlsx.write(res);
+  res.end();
 });
 
 async function buildUserAttendancePayload({ organizationId, userId, query }) {
