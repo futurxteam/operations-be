@@ -73,31 +73,39 @@ async function resolveValidToken(organizationId) {
   return { token, expiresAt };
 }
 
-async function fetchDateAttendanceReport({ organizationId, date }) {
-  const { token, expiresAt } = await resolveValidToken(organizationId);
-  const targetDate = String(date || '').trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
-    throw new AppError('Valid date (YYYY-MM-DD) is required', 400);
-  }
+function isTokenRejection(status, json) {
+  if (status === 401 || status === 403) return true;
+  const code = String(json?.errorCode || '');
+  const msg = String(json?.message || '').toLowerCase();
+  return (code && code !== '0' && (msg.includes('token') || msg.includes('auth') || msg.includes('expire')));
+}
 
+async function hikPostJson({ organizationId, path, body }) {
   const base = getBaseApiUrl();
-  const events = [];
-  let pageIndex = 1;
+  let { token, expiresAt } = await resolveValidToken(organizationId);
 
-  while (pageIndex <= 30) {
-    const res = await fetch(`${base}/hccgw/acs/v1/event/certificaterecords/search`, {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const res = await fetch(`${base}${path}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Token: token,
       },
-      body: JSON.stringify({
-        pageIndex,
-        pageSize: 100,
-        beginTime: `${targetDate}T00:00:00+05:30`,
-        endTime: `${targetDate}T23:59:59+05:30`,
-      }),
+      body: JSON.stringify(body),
     });
+
+    const json = await res.json().catch(() => ({}));
+    if (
+      attempt === 0 &&
+      isTokenRejection(res.status, json) &&
+      env.hikConnect?.apiKey &&
+      env.hikConnect?.apiSecret
+    ) {
+      const refreshed = await generateAndStoreToken(organizationId);
+      token = refreshed.token;
+      expiresAt = refreshed.tokenExpiresAt;
+      continue;
+    }
 
     if (res.status === 401 || res.status === 403) {
       throw new AppError('Hik-Connect token was rejected or expired. Please update it in Settings.', 401);
@@ -105,11 +113,36 @@ async function fetchDateAttendanceReport({ organizationId, date }) {
     if (!res.ok) {
       throw new AppError(`Hik-Connect API returned status ${res.status}`, 502);
     }
-
-    const json = await res.json().catch(() => ({}));
     if (json?.errorCode && json.errorCode !== '0') {
       throw new AppError(json.message || `Hik-Connect error (${json.errorCode})`, 400);
     }
+
+    return { json, expiresAt };
+  }
+}
+
+async function fetchDateAttendanceReport({ organizationId, date }) {
+  const targetDate = String(date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+    throw new AppError('Valid date (YYYY-MM-DD) is required', 400);
+  }
+  const events = [];
+  let pageIndex = 1;
+  let expiresAt = null;
+
+  while (pageIndex <= 30) {
+    const resp = await hikPostJson({
+      organizationId,
+      path: '/hccgw/acs/v1/event/certificaterecords/search',
+      body: {
+        pageIndex,
+        pageSize: 100,
+        beginTime: `${targetDate}T00:00:00+05:30`,
+        endTime: `${targetDate}T23:59:59+05:30`,
+      },
+    });
+    expiresAt = resp.expiresAt;
+    const json = resp.json;
 
     const list = json?.data?.recordList || [];
     if (list.length === 0) break;
@@ -342,29 +375,20 @@ async function syncEmployeeAttendanceRange({ organizationId, fromDate, toDate, t
     if (u.biometricLink?.personCode) byCode.set(String(u.biometricLink.personCode), u._id);
   }
 
-  const base = getBaseApiUrl();
   const events = [];
   let pageIndex = 1;
 
   while (pageIndex <= 50) {
-    const res = await fetch(`${base}/hccgw/acs/v1/event/certificaterecords/search`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Token: token,
-      },
-      body: JSON.stringify({
+    const { json } = await hikPostJson({
+      organizationId,
+      path: '/hccgw/acs/v1/event/certificaterecords/search',
+      body: {
         pageIndex,
         pageSize: 100,
         beginTime: `${fromDate}T00:00:00+05:30`,
         endTime: `${toDate}T23:59:59+05:30`,
-      }),
+      },
     });
-    if (!res.ok) throw new AppError(`Hik-Connect API returned status ${res.status}`, 502);
-    const json = await res.json().catch(() => ({}));
-    if (json?.errorCode && json.errorCode !== '0') {
-      throw new AppError(json.message || `Hik-Connect error (${json.errorCode})`, 400);
-    }
 
     const list = json?.data?.recordList || [];
     if (list.length === 0) break;
