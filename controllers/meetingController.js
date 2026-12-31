@@ -552,14 +552,24 @@ exports.getJitsiSession = asyncHandler(async (req, res) => {
     meeting.externalMeetingId ||
     `futurx-${String(meeting.meetingCode || 'mtg').toLowerCase()}-${String(meeting._id).slice(-6)}`;
 
+  const displayName = req.user.name || 'Participant';
+  const email = req.user.email || '';
+  const hashParams = [
+    `userInfo.displayName=${encodeURIComponent(JSON.stringify(displayName))}`,
+    ...(email ? [`userInfo.email=${encodeURIComponent(JSON.stringify(email))}`] : []),
+    'config.prejoinPageEnabled=false',
+    'config.disableDeepLinking=true',
+    'config.enableClosePage=false',
+  ].join('&');
+
   res.json({
     success: true,
     domain,
     roomName,
     subject: `${meeting.meetingCode} — ${meeting.title}`,
-    displayName: req.user.name || 'Participant',
-    email: req.user.email || '',
+    displayName,
+    email,
     joinUrl: meeting.meetingJoinUrl || `${getPrimaryClientBase()}/meetings/${meeting._id}?video=1`,
-    externalUrl: `https://${domain}/${roomName}`,
+    externalUrl: `https://${domain}/${roomName}#${hashParams}`,
   });
 });
