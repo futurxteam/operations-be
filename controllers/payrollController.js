@@ -24,6 +24,7 @@ function normalizePayrollConfig(raw = {}) {
     cycleStartDay: Number(raw.cycleStartDay || 25),
     cycleEndDay: Number(raw.cycleEndDay || 25),
     halfDaySalaryPercent: raw.halfDaySalaryPercent !== undefined ? Number(raw.halfDaySalaryPercent) : 50,
+    allowedPaidLeaves: raw.allowedPaidLeaves !== undefined ? Math.max(0, Number(raw.allowedPaidLeaves) || 0) : 1,
   };
 }
 
@@ -101,13 +102,14 @@ function resolveDayStatus(attRecord) {
   return { status: 'PRESENT', isManual: false };
 }
 
-function calculateEmployeePayroll({ user, dates, workingSet, attByDate, halfDaySalaryPercent }) {
+function calculateEmployeePayroll({ user, dates, workingSet, attByDate, halfDaySalaryPercent, allowedPaidLeaves = 1 }) {
   let totalWorkingDays = 0;
   let presentDays = 0;
+  let paidLeaveDays = 0;
   let halfDays = 0;
   let absentDays = 0;
 
-  const calendar = dates.map(({ date, weekday }) => {
+  const rawCalendar = dates.map(({ date, weekday }) => {
     const isWorkingDay = workingSet.has(weekday);
     const att = attByDate.get(date) || null;
     if (!isWorkingDay) {
@@ -126,10 +128,6 @@ function calculateEmployeePayroll({ user, dates, workingSet, attByDate, halfDayS
 
     totalWorkingDays += 1;
     const resolved = resolveDayStatus(att);
-    if (resolved.status === 'PRESENT') presentDays += 1;
-    else if (resolved.status === 'HALF_DAY') halfDays += 1;
-    else absentDays += 1;
-
     return {
       date,
       weekday,
@@ -143,9 +141,27 @@ function calculateEmployeePayroll({ user, dates, workingSet, attByDate, halfDayS
     };
   });
 
+  // Allocate allowedPaidLeaves: count manual PAID_LEAVE first, then convert first N ABSENT working days to PAID_LEAVE
+  const manualPaidCount = rawCalendar.filter((d) => d.isWorkingDay && d.dayStatus === 'PAID_LEAVE').length;
+  let remainingAutoPaid = Math.max(0, Number(allowedPaidLeaves || 0) - manualPaidCount);
+
+  const calendar = rawCalendar.map((day) => {
+    if (!day.isWorkingDay) return day;
+    if (day.dayStatus === 'ABSENT' && !day.isManual && remainingAutoPaid > 0) {
+      remainingAutoPaid -= 1;
+      paidLeaveDays += 1;
+      return { ...day, dayStatus: 'PAID_LEAVE', isAutoPaidLeave: true };
+    }
+    if (day.dayStatus === 'PRESENT') presentDays += 1;
+    else if (day.dayStatus === 'PAID_LEAVE') paidLeaveDays += 1;
+    else if (day.dayStatus === 'HALF_DAY') halfDays += 1;
+    else absentDays += 1;
+    return day;
+  });
+
   const monthlySalary = Number(user.monthlySalary || 0);
   const perDaySalary = totalWorkingDays > 0 ? monthlySalary / totalWorkingDays : 0;
-  const payableDays = presentDays + halfDays * (halfDaySalaryPercent / 100);
+  const payableDays = presentDays + paidLeaveDays + halfDays * (halfDaySalaryPercent / 100);
   const receivableSalary = Math.round(payableDays * perDaySalary);
 
   return {
@@ -154,8 +170,10 @@ function calculateEmployeePayroll({ user, dates, workingSet, attByDate, halfDayS
       monthlySalary,
       totalWorkingDays,
       presentDays,
+      paidLeaveDays,
       halfDays,
       absentDays,
+      allowedPaidLeaves: Number(allowedPaidLeaves || 0),
       halfDaySalaryPercent,
       payableDays: Number(payableDays.toFixed(2)),
       perDaySalary: Math.round(perDaySalary),
@@ -209,6 +227,7 @@ exports.getPayrollSummary = asyncHandler(async (req, res) => {
       workingSet,
       attByDate: userAtt,
       halfDaySalaryPercent: payrollConfig.halfDaySalaryPercent,
+      allowedPaidLeaves: payrollConfig.allowedPaidLeaves,
     });
     return {
       ...u,
@@ -263,6 +282,7 @@ exports.getEmployeePayrollDetail = asyncHandler(async (req, res) => {
     workingSet,
     attByDate,
     halfDaySalaryPercent: payrollConfig.halfDaySalaryPercent,
+    allowedPaidLeaves: payrollConfig.allowedPaidLeaves,
   });
 
   res.json({
@@ -302,8 +322,8 @@ exports.overrideEmployeeDayStatus = asyncHandler(async (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) {
     throw new AppError('Valid date (YYYY-MM-DD) is required', 400);
   }
-  if (!['PRESENT', 'HALF_DAY', 'ABSENT'].includes(status)) {
-    throw new AppError('status must be PRESENT, HALF_DAY, or ABSENT', 400);
+  if (!['PRESENT', 'HALF_DAY', 'ABSENT', 'PAID_LEAVE'].includes(status)) {
+    throw new AppError('status must be PRESENT, HALF_DAY, PAID_LEAVE, or ABSENT', 400);
   }
 
   const user = await User.findOne({ _id: req.params.userId, organizationId: req.user.organizationId }).select('_id name');

@@ -19,7 +19,7 @@ const employeeAttendanceSchema = new mongoose.Schema(
     },
     device: { type: String, default: '' },
     manualOverride: {
-      status: { type: String, enum: ['PRESENT', 'HALF_DAY', 'ABSENT', null], default: null },
+      status: { type: String, enum: ['PRESENT', 'HALF_DAY', 'ABSENT', 'PAID_LEAVE', null], default: null },
       note: { type: String, default: '' },
       updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
       updatedAt: { type: Date, default: null },

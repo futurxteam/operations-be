@@ -47,6 +47,7 @@ const organizationSchema = new mongoose.Schema(
         cycleStartDay: { type: Number, default: 25, min: 1, max: 31 },
         cycleEndDay: { type: Number, default: 25, min: 1, max: 31 },
         halfDaySalaryPercent: { type: Number, default: 50, min: 0, max: 100 },
+        allowedPaidLeaves: { type: Number, default: 1, min: 0, max: 31 },
       },
     },
     isActive: { type: Boolean, default: true },
