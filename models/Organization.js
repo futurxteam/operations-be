@@ -51,9 +51,7 @@ const organizationSchema = new mongoose.Schema(
         allowedPaidLeaves: { type: Number, default: 1, min: 0, max: 31 },
       },
       videoConfig: {
-        turnUrls: { type: String, default: '' },
-        turnUsername: { type: String, default: '' },
-        turnCredential: { type: String, default: '' },
+        jitsiDomain: { type: String, default: 'meet.jit.si' },
       },
     },
     isActive: { type: Boolean, default: true },

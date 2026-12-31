@@ -1,8 +1,6 @@
-const http = require('http');
 const express = require('express');
 const cors = require('cors');
 const morgan = require('morgan');
-const { ExpressPeerServer } = require('peer');
 const env = require('./config/environment');
 const { connectDatabase } = require('./config/database');
 const { uploadRoot } = require('./config/storage');
@@ -32,7 +30,6 @@ const payrollRoutes = require('./routes/payrollRoutes');
 const leaveRoutes = require('./routes/leaveRoutes');
 
 const app = express();
-const server = http.createServer(app);
 
 const allowedOrigins = new Set([
   'https://operations-jade-two.vercel.app',
@@ -59,7 +56,6 @@ app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan('dev'));
 app.use('/uploads', express.static(uploadRoot));
-app.use('/peerjs', ExpressPeerServer(server, { path: '/', allow_discovery: true }));
 
 app.get('/api/v1/health', (req, res) => {
   res.json({ success: true, service: 'pdca-meeting-management', phase: 1 });
@@ -97,9 +93,8 @@ if (require.main === module) {
     .then(() => {
       registerNotificationListeners();
       startScheduler();
-      server.listen(env.port, () => {
+      app.listen(env.port, () => {
         console.log(`[Server] Weekly PDCA Phase 1 API running on http://localhost:${env.port}/api/v1`);
-        console.log(`[Server] PeerJS signaling mounted at /peerjs`);
       });
     })
     .catch((err) => {

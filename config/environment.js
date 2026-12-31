@@ -39,9 +39,7 @@ module.exports = {
     apiKey: process.env.HIK_CONNECT_API_KEY || '',
     apiSecret: process.env.HIK_CONNECT_API_SECRET || '',
   },
-  turn: {
-    urls: process.env.TURN_URLS || process.env.TURN_URL || '',
-    username: process.env.TURN_USERNAME || '',
-    credential: process.env.TURN_CREDENTIAL || '',
+  jitsi: {
+    domain: process.env.JITSI_DOMAIN || 'meet.jit.si',
   },
 };
