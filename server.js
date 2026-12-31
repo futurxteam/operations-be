@@ -27,6 +27,7 @@ const auditRoutes = require('./routes/auditRoutes');
 const attachmentRoutes = require('./routes/attachmentRoutes');
 const attendanceRoutes = require('./routes/attendanceRoutes');
 const payrollRoutes = require('./routes/payrollRoutes');
+const leaveRoutes = require('./routes/leaveRoutes');
 
 const app = express();
 
@@ -79,6 +80,7 @@ app.use('/api/v1/audit', auditRoutes);
 app.use('/api/v1/attachments', attachmentRoutes);
 app.use('/api/v1/attendance', attendanceRoutes);
 app.use('/api/v1/payroll', payrollRoutes);
+app.use('/api/v1/leaves', leaveRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ success: false, message: `Route not found: ${req.originalUrl}` });

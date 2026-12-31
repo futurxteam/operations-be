@@ -8,6 +8,7 @@ const {
   syncAttendanceIfAllowed,
   computeSlaSummary,
 } = require('../services/hikConnectService');
+const { computeCurrentCycleRange } = require('../utils/cycleUtils');
 
 function getYesterdayIstDate() {
   const now = new Date(Date.now() + 5.5 * 3600 * 1000 - 86400 * 1000);
@@ -56,10 +57,18 @@ exports.syncMonthAttendance = asyncHandler(async (req, res) => {
 });
 
 exports.listLinkedUsersAttendance = asyncHandler(async (req, res) => {
-  const { month, fromDate, toDate } = getMonthRange(req.query.month);
   const org = await Organization.findById(req.user.organizationId)
-    .select('settings.attendanceSla settings.hikConnectConfig.lastAttendanceSyncAt')
+    .select('settings.attendanceSla settings.payrollConfig settings.hikConnectConfig.lastAttendanceSyncAt')
     .lean();
+  const cycleRange = computeCurrentCycleRange(org?.settings?.payrollConfig);
+  const monthRange = req.query.month ? getMonthRange(req.query.month) : null;
+  const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '')
+    ? req.query.from
+    : (monthRange ? monthRange.fromDate : cycleRange.fromDate);
+  const toDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to || '')
+    ? req.query.to
+    : (monthRange ? monthRange.toDate : cycleRange.toDate);
+  const month = monthRange?.month || fromDate.slice(0, 7);
 
   const linkedUsers = await User.find({
     organizationId: req.user.organizationId,
@@ -117,11 +126,17 @@ async function buildUserAttendancePayload({ organizationId, userId, query }) {
   if (!user) throw new AppError('Employee not found', 404);
 
   const org = await Organization.findById(organizationId)
-    .select('settings.attendanceSla settings.hikConnectConfig.lastAttendanceSyncAt')
+    .select('settings.attendanceSla settings.payrollConfig settings.hikConnectConfig.lastAttendanceSyncAt')
     .lean();
-  const range = getMonthRange(query.month);
-  const fromDate = query.from || range.fromDate;
-  const toDate = query.to || range.toDate;
+  const cycleRange = computeCurrentCycleRange(org?.settings?.payrollConfig);
+  const monthRange = query.month ? getMonthRange(query.month) : null;
+  const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(query.from || '')
+    ? query.from
+    : (monthRange ? monthRange.fromDate : cycleRange.fromDate);
+  const toDate = /^\d{4}-\d{2}-\d{2}$/.test(query.to || '')
+    ? query.to
+    : (monthRange ? monthRange.toDate : cycleRange.toDate);
+  const range = { month: monthRange?.month || fromDate.slice(0, 7), fromDate, toDate };
 
   let syncInfo = {
     synced: false,

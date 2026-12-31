@@ -5,89 +5,11 @@ const { asyncHandler, AppError } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 const { syncAttendanceIfAllowed, normalizeSla } = require('../services/hikConnectService');
 
-function pad2(n) {
-  return String(n).padStart(2, '0');
-}
-
-function clampDay(year, month1Based, day) {
-  const maxDay = new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
-  return Math.min(Math.max(1, day), maxDay);
-}
-
-function formatUtcDate(year, month1Based, day) {
-  return `${year}-${pad2(month1Based)}-${pad2(day)}`;
-}
-
-function normalizePayrollConfig(raw = {}) {
-  return {
-    workingDays: Array.isArray(raw.workingDays) && raw.workingDays.length ? raw.workingDays.map(Number) : [1, 2, 3, 4, 5, 6],
-    cycleStartDay: Number(raw.cycleStartDay || 25),
-    cycleEndDay: Number(raw.cycleEndDay || 25),
-    halfDaySalaryPercent: raw.halfDaySalaryPercent !== undefined ? Number(raw.halfDaySalaryPercent) : 50,
-    allowedPaidLeaves: raw.allowedPaidLeaves !== undefined ? Math.max(0, Number(raw.allowedPaidLeaves) || 0) : 1,
-  };
-}
-
-function computeDefaultCycleRange(payrollConfig) {
-  const nowIst = new Date(Date.now() + 5.5 * 3600 * 1000);
-  const y = nowIst.getUTCFullYear();
-  const m = nowIst.getUTCMonth() + 1;
-  const d = nowIst.getUTCDate();
-
-  const startDay = payrollConfig.cycleStartDay;
-  const endDay = payrollConfig.cycleEndDay;
-
-  if (startDay < endDay) {
-    // Same-month cycle (e.g. 1st to 31st): default to previous calendar month
-    let targetY = y;
-    let targetM = m - 1;
-    if (targetM === 0) {
-      targetM = 12;
-      targetY -= 1;
-    }
-    return {
-      fromDate: formatUtcDate(targetY, targetM, clampDay(targetY, targetM, startDay)),
-      toDate: formatUtcDate(targetY, targetM, clampDay(targetY, targetM, endDay)),
-    };
-  }
-
-  // Cross-month cycle (e.g. 25th to 25th)
-  let endY = y;
-  let endM = m;
-  if (d < endDay) {
-    endM -= 1;
-    if (endM === 0) {
-      endM = 12;
-      endY -= 1;
-    }
-  }
-  let startY = endY;
-  let startM = endM - 1;
-  if (startM === 0) {
-    startM = 12;
-    startY -= 1;
-  }
-  return {
-    fromDate: formatUtcDate(startY, startM, clampDay(startY, startM, startDay)),
-    toDate: formatUtcDate(endY, endM, clampDay(endY, endM, endDay)),
-  };
-}
-
-function enumerateDates(fromDate, toDate) {
-  const out = [];
-  let cur = new Date(`${fromDate}T00:00:00Z`);
-  const end = new Date(`${toDate}T00:00:00Z`);
-  let guard = 0;
-  while (cur <= end && guard < 62) {
-    out.push({
-      date: cur.toISOString().slice(0, 10),
-      weekday: cur.getUTCDay(),
-    });
-    cur = new Date(cur.getTime() + 86400000);
-    guard += 1;
-  }
-  return out;
-}
+const {
+  normalizePayrollConfig,
+  computeCompletedCycleRange: computeDefaultCycleRange,
+  enumerateDates,
+} = require('../utils/cycleUtils');
 
 function resolveDayStatus(attRecord) {
   if (attRecord?.manualOverride?.status) {
