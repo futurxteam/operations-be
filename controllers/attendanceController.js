@@ -182,8 +182,6 @@ exports.exportLinkedUsersAttendance = asyncHandler(async (req, res) => {
     byUser.get(k).push(r);
   }
 
-  const userMap = new Map(linkedUsers.map((u) => [String(u._id), u]));
-
   const wb = new ExcelJS.Workbook();
   const summarySheet = wb.addWorksheet('Summary');
   summarySheet.columns = [
@@ -199,10 +197,26 @@ exports.exportLinkedUsersAttendance = asyncHandler(async (req, res) => {
   ];
   summarySheet.getRow(1).font = { bold: true };
 
+  const usedSheetNames = new Set(['Summary']);
+  function makeSheetName(u) {
+    const raw = `${u.employeeId || 'EMP'} ${u.name || ''}`.replace(/[\\/*?:[\]]/g, '').trim();
+    let base = raw.slice(0, 31) || 'Employee';
+    let candidate = base;
+    let idx = 2;
+    while (usedSheetNames.has(candidate)) {
+      const suffix = `_${idx}`;
+      candidate = `${base.slice(0, 31 - suffix.length)}${suffix}`;
+      idx += 1;
+    }
+    usedSheetNames.add(candidate);
+    return candidate;
+  }
+
   for (const u of linkedUsers) {
     const userRecords = byUser.get(String(u._id)) || [];
     const s = computeSlaSummary(userRecords, org?.settings?.attendanceSla);
     const isFaculty = u.employeeType === 'FACULTY';
+
     summarySheet.addRow({
       empId: u.employeeId,
       name: u.name,
@@ -214,40 +228,31 @@ exports.exportLinkedUsersAttendance = asyncHandler(async (req, res) => {
       avgWork: formatMins(s.avgWorkMinutes),
       lateSingle: isFaculty ? '—' : s.lateDays + s.singlePunchDays,
     });
-  }
 
-  const logsSheet = wb.addWorksheet('Daily Logs');
-  logsSheet.columns = [
-    { header: 'Date', key: 'date', width: 14 },
-    { header: 'Emp ID', key: 'empId', width: 12 },
-    { header: 'Employee', key: 'name', width: 24 },
-    { header: 'Department', key: 'department', width: 18 },
-    { header: 'Check-In (IST)', key: 'checkIn', width: 15 },
-    { header: 'Check-Out (IST)', key: 'checkOut', width: 15 },
-    { header: 'Work Duration', key: 'workDuration', width: 15 },
-    { header: 'Late (mins)', key: 'lateMinutes', width: 13 },
-    { header: 'Status', key: 'status', width: 14 },
-    { header: 'Punches', key: 'punches', width: 10 },
-    { header: 'Device', key: 'device', width: 18 },
-  ];
-  logsSheet.getRow(1).font = { bold: true };
+    const userSheet = wb.addWorksheet(makeSheetName(u));
+    userSheet.addRow([`${u.name} (${u.employeeId})`, u.designation || '—', u.departmentId?.name || '—', `${fromDate} to ${toDate}`]);
+    userSheet.getRow(1).font = { bold: true };
+    userSheet.addRow(
+      isFaculty
+        ? [`Days Punched: ${s.daysPunched}`, `Avg Work: ${formatMins(s.avgWorkMinutes)}`]
+        : [`Days Punched: ${s.daysPunched}`, `On-Time SLA: ${s.onTimeRate}%`, `Avg Work: ${formatMins(s.avgWorkMinutes)}`, `Late/Single: ${s.lateDays + s.singlePunchDays}`]
+    );
+    userSheet.addRow([]);
 
-  for (const r of records) {
-    const u = userMap.get(String(r.userId));
-    const isFaculty = u?.employeeType === 'FACULTY';
-    logsSheet.addRow({
-      date: r.date,
-      empId: u?.employeeId || '—',
-      name: u?.name || '—',
-      department: u?.departmentId?.name || '—',
-      checkIn: r.checkIn || '—',
-      checkOut: r.checkOut || '—',
-      workDuration: formatMins(r.workMinutes),
-      lateMinutes: isFaculty ? '—' : (r.lateMinutes || 0),
-      status: isFaculty ? '—' : (r.status || '—'),
-      punches: r.punchCount || 0,
-      device: r.device || '—',
-    });
+    const headers = isFaculty
+      ? ['Date', 'Check-In (IST)', 'Check-Out (IST)', 'Work Duration', 'Punches', 'Device']
+      : ['Date', 'Check-In (IST)', 'Check-Out (IST)', 'Work Duration', 'Late (mins)', 'Status', 'Punches', 'Device'];
+    const headerRow = userSheet.addRow(headers);
+    headerRow.font = { bold: true };
+    userSheet.columns = headers.map((h) => ({ width: h === 'Device' ? 20 : 16 }));
+
+    for (const r of userRecords) {
+      userSheet.addRow(
+        isFaculty
+          ? [r.date, r.checkIn || '—', r.checkOut || '—', formatMins(r.workMinutes), r.punchCount || 0, r.device || '—']
+          : [r.date, r.checkIn || '—', r.checkOut || '—', formatMins(r.workMinutes), r.lateMinutes || 0, r.status || '—', r.punchCount || 0, r.device || '—']
+      );
+    }
   }
 
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
