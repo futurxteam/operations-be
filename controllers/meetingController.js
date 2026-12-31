@@ -553,6 +553,34 @@ function getActiveRoomPeers(meetingId) {
   return Array.from(room.values());
 }
 
+exports.getVideoRoomConfig = asyncHandler(async (req, res) => {
+  const Organization = require('../models/Organization');
+  const org = await Organization.findById(req.user.organizationId).select('settings.videoConfig').lean();
+  const vc = org?.settings?.videoConfig || {};
+
+  const iceServers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ];
+
+  const rawUrls = String(vc.turnUrls || env.turn?.urls || '').trim();
+  const username = String(vc.turnUsername || env.turn?.username || '').trim();
+  const credential = String(vc.turnCredential || env.turn?.credential || '').trim();
+
+  if (rawUrls) {
+    const urls = rawUrls.split(',').map((u) => u.trim()).filter(Boolean);
+    if (urls.length > 0) {
+      iceServers.push({
+        urls,
+        ...(username ? { username } : {}),
+        ...(credential ? { credential } : {}),
+      });
+    }
+  }
+
+  res.json({ success: true, iceServers, hasTurn: Boolean(rawUrls) });
+});
+
 exports.joinVideoRoom = asyncHandler(async (req, res) => {
   const meeting = await Meeting.findOne({ _id: req.params.id, organizationId: req.user.organizationId })
     .select('_id meetingCode title meetingProvider externalMeetingId meetingJoinUrl')

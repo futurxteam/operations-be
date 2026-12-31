@@ -50,6 +50,11 @@ const organizationSchema = new mongoose.Schema(
         halfDaySalaryPercent: { type: Number, default: 50, min: 0, max: 100 },
         allowedPaidLeaves: { type: Number, default: 1, min: 0, max: 31 },
       },
+      videoConfig: {
+        turnUrls: { type: String, default: '' },
+        turnUsername: { type: String, default: '' },
+        turnCredential: { type: String, default: '' },
+      },
     },
     isActive: { type: Boolean, default: true },
   },

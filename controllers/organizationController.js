@@ -46,6 +46,8 @@ exports.updateCurrentOrganization = asyncHandler(async (req, res) => {
     const incomingSla = settings.attendanceSla || {};
     const existingPayroll = existingSettings.payrollConfig || {};
     const incomingPayroll = settings.payrollConfig || {};
+    const existingVideo = existingSettings.videoConfig || {};
+    const incomingVideo = settings.videoConfig || {};
     org.settings = {
       ...existingSettings,
       ...settings,
@@ -73,6 +75,10 @@ exports.updateCurrentOrganization = asyncHandler(async (req, res) => {
       payrollConfig: {
         ...existingPayroll,
         ...incomingPayroll,
+      },
+      videoConfig: {
+        ...existingVideo,
+        ...incomingVideo,
       },
     };
   }
