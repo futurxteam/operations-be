@@ -3,11 +3,18 @@ const User = require('../models/User');
 const Department = require('../models/Department');
 const EmployeeAttendance = require('../models/EmployeeAttendance');
 const LeaveRequest = require('../models/LeaveRequest');
+const OvertimeClassRequest = require('../models/OvertimeClassRequest');
 const Notification = require('../models/Notification');
 const { asyncHandler, AppError } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 const { computeSlaSummary } = require('../services/hikConnectService');
-const { normalizePayrollConfig, computeCurrentCycleRange, computePreviousCycleRange, enumerateDates } = require('../utils/cycleUtils');
+const {
+  normalizePayrollConfig,
+  resolveAllowedPaidLeaves,
+  computeCurrentCycleRange,
+  computePreviousCycleRange,
+  enumerateDates,
+} = require('../utils/cycleUtils');
 
 function isAdminUser(req) {
   return Boolean(
@@ -91,10 +98,10 @@ exports.getMyWorkAndLeave = asyncHandler(async (req, res) => {
   const cycleDates = enumerateDates(fromDate, toDate);
   const totalWorkingDays = cycleDates.filter((d) => workingSet.has(d.weekday)).length;
 
-  const [user, records, leaves, paidLeaveBalance] = await Promise.all([
+  const [user, records, leaves] = await Promise.all([
     User.findById(req.user._id)
       .populate('departmentId', 'name code')
-      .select('employeeId name email designation employeeType departmentId biometricLink')
+      .select('employeeId name email designation employeeType employmentStatus gender onboardedDate departmentId biometricLink')
       .lean(),
     EmployeeAttendance.find({
       organizationId: req.user.organizationId,
@@ -111,14 +118,41 @@ exports.getMyWorkAndLeave = asyncHandler(async (req, res) => {
       .sort({ createdAt: -1 })
       .limit(50)
       .lean(),
+  ]);
+
+  const userAllowedPaidLeaves = resolveAllowedPaidLeaves(user, payrollConfig);
+  const [paidLeaveBalance, overtimeClasses] = await Promise.all([
     computePaidLeaveBalance({
       organizationId: req.user.organizationId,
       userId: req.user._id,
       cycleFrom: currentCycle.fromDate,
       cycleTo: currentCycle.toDate,
-      allowedPaidLeaves: payrollConfig.allowedPaidLeaves,
+      allowedPaidLeaves: userAllowedPaidLeaves,
     }),
+    user?.employeeType === 'FACULTY'
+      ? OvertimeClassRequest.find({
+          organizationId: req.user.organizationId,
+          userId: req.user._id,
+        })
+          .populate('reviewedBy', 'name employeeId')
+          .sort({ date: -1, createdAt: -1 })
+          .limit(50)
+          .lean()
+      : Promise.resolve([]),
   ]);
+
+  const approvedOtInView = overtimeClasses.filter(
+    (o) => o.status === 'APPROVED' && o.date >= fromDate && o.date <= toDate
+  );
+  const overtimeSummary = {
+    ratePerClass: payrollConfig.overtimeClassAmount,
+    approvedClasses: approvedOtInView.reduce((s, o) => s + Number(o.classCount || 0), 0),
+    approvedAmount: approvedOtInView.reduce(
+      (s, o) => s + Number(o.totalAmount || (o.classCount || 0) * payrollConfig.overtimeClassAmount),
+      0
+    ),
+    pendingCount: overtimeClasses.filter((o) => o.status === 'PENDING').length,
+  };
 
   const slaSummary = computeSlaSummary(records, org?.settings?.attendanceSla);
 
@@ -133,6 +167,8 @@ exports.getMyWorkAndLeave = asyncHandler(async (req, res) => {
     slaSummary,
     paidLeaveBalance,
     leaves,
+    overtimeClasses,
+    overtimeSummary,
     lastSyncedAt: org?.settings?.hikConnectConfig?.lastAttendanceSyncAt || null,
   });
 });
@@ -182,12 +218,14 @@ exports.applyLeave = asyncHandler(async (req, res) => {
   }
 
   if (leaveType === 'PAID_LEAVE') {
+    const applicantUser = await User.findById(req.user._id).select('employmentStatus gender').lean();
+    const userAllowedPaidLeaves = resolveAllowedPaidLeaves(applicantUser, payrollConfig);
     const balance = await computePaidLeaveBalance({
       organizationId: req.user.organizationId,
       userId: req.user._id,
       cycleFrom: currentCycle.fromDate,
       cycleTo: currentCycle.toDate,
-      allowedPaidLeaves: payrollConfig.allowedPaidLeaves,
+      allowedPaidLeaves: userAllowedPaidLeaves,
     });
     if (balance.noPaidLeaveLeft) {
       throw new AppError('No paid leave left for this cycle. Please submit as Unpaid Leave.', 400);
@@ -272,6 +310,133 @@ exports.cancelMyLeave = asyncHandler(async (req, res) => {
   res.json({ success: true, leave });
 });
 
+exports.applyOvertimeClass = asyncHandler(async (req, res) => {
+  if (req.user?.employeeType !== 'FACULTY') {
+    throw new AppError('Only Faculty employees can submit overtime class requests', 403);
+  }
+  const { date, classCount = 1, topic = '' } = req.body;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) {
+    throw new AppError('Valid date (YYYY-MM-DD) is required', 400);
+  }
+  const count = Math.max(1, Math.min(20, Number(classCount) || 1));
+  if (!String(topic).trim()) {
+    throw new AppError('Class topic / details are required', 400);
+  }
+
+  const org = await Organization.findById(req.user.organizationId).select('settings.payrollConfig').lean();
+  const payrollConfig = normalizePayrollConfig(org?.settings?.payrollConfig);
+  const currentCycle = computeCurrentCycleRange(payrollConfig);
+
+  if (date < currentCycle.fromDate || date > currentCycle.toDate) {
+    throw new AppError(
+      `Overtime class date must fall within the active cycle (${currentCycle.fromDate} to ${currentCycle.toDate})`,
+      400
+    );
+  }
+
+  const rate = payrollConfig.overtimeClassAmount;
+  const ot = await OvertimeClassRequest.create({
+    organizationId: req.user.organizationId,
+    userId: req.user._id,
+    departmentId: req.user.departmentId || null,
+    date,
+    classCount: count,
+    topic: String(topic).trim(),
+    cycleFrom: currentCycle.fromDate,
+    cycleTo: currentCycle.toDate,
+    amountPerClass: rate,
+    totalAmount: count * rate,
+    status: 'PENDING',
+  });
+
+  await recordAudit({
+    organizationId: req.user.organizationId,
+    actorId: req.user._id,
+    action: 'OVERTIME_CLASS_APPLIED',
+    entityType: 'OvertimeClassRequest',
+    entityId: ot._id,
+    newValue: { date, classCount: count, topic: ot.topic },
+  });
+
+  res.status(201).json({ success: true, overtimeClass: ot });
+});
+
+exports.cancelOvertimeClass = asyncHandler(async (req, res) => {
+  const ot = await OvertimeClassRequest.findOne({
+    _id: req.params.id,
+    organizationId: req.user.organizationId,
+    userId: req.user._id,
+  });
+  if (!ot) throw new AppError('Overtime class request not found', 404);
+  if (ot.status !== 'PENDING') {
+    throw new AppError('Only pending overtime class requests can be cancelled', 400);
+  }
+  ot.status = 'CANCELLED';
+  await ot.save();
+  res.json({ success: true, overtimeClass: ot });
+});
+
+exports.listOvertimeApprovals = asyncHandler(async (req, res) => {
+  const filter = { organizationId: req.user.organizationId };
+  if (req.query.status && req.query.status !== 'ALL') {
+    filter.status = req.query.status;
+  }
+  const overtimeRequests = await OvertimeClassRequest.find(filter)
+    .populate('userId', 'employeeId name email designation employeeType departmentId')
+    .populate('departmentId', 'name code')
+    .populate('reviewedBy', 'name employeeId')
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .lean();
+
+  res.json({ success: true, overtimeRequests });
+});
+
+exports.reviewOvertimeClass = asyncHandler(async (req, res) => {
+  const { action, reviewNote = '' } = req.body;
+  if (!['APPROVED', 'REJECTED'].includes(action)) {
+    throw new AppError('action must be APPROVED or REJECTED', 400);
+  }
+
+  const ot = await OvertimeClassRequest.findOne({
+    _id: req.params.id,
+    organizationId: req.user.organizationId,
+  });
+  if (!ot) throw new AppError('Overtime class request not found', 404);
+  if (ot.status !== 'PENDING') {
+    throw new AppError(`Overtime request is already ${ot.status}`, 400);
+  }
+  if (String(ot.userId) === String(req.user._id) && !isAdminUser(req)) {
+    throw new AppError('You cannot approve or reject your own overtime request', 403);
+  }
+
+  if (action === 'APPROVED') {
+    const org = await Organization.findById(req.user.organizationId).select('settings.payrollConfig').lean();
+    const payrollConfig = normalizePayrollConfig(org?.settings?.payrollConfig);
+    ot.amountPerClass = payrollConfig.overtimeClassAmount;
+    ot.totalAmount = Number(ot.classCount || 1) * payrollConfig.overtimeClassAmount;
+  }
+
+  ot.status = action;
+  ot.reviewedBy = req.user._id;
+  ot.reviewedAt = new Date();
+  ot.reviewNote = String(reviewNote || '').trim();
+  await ot.save();
+
+  await Notification.create({
+    organizationId: req.user.organizationId,
+    userId: ot.userId,
+    eventType: action === 'APPROVED' ? 'OVERTIME_APPROVED' : 'OVERTIME_REJECTED',
+    title: `Overtime Class ${action === 'APPROVED' ? 'Approved' : 'Rejected'}`,
+    message: `Your overtime class request on ${ot.date} (${ot.classCount} class(es)) was ${action.toLowerCase()}.`,
+    entityType: 'OvertimeClassRequest',
+    entityId: ot._id,
+    channelsSent: ['IN_APP'],
+  }).catch(() => {});
+
+  res.json({ success: true, overtimeClass: ot });
+});
+
 exports.listLeaveApprovals = asyncHandler(async (req, res) => {
   const org = await Organization.findById(req.user.organizationId).select('settings.payrollConfig').lean();
   const payrollConfig = normalizePayrollConfig(org?.settings?.payrollConfig);
@@ -317,7 +482,7 @@ exports.reviewLeaveRequest = asyncHandler(async (req, res) => {
     throw new AppError('You cannot approve or reject your own leave request', 403);
   }
 
-  const applicant = await User.findById(leave.userId).select('employeeType isSystemAdmin').lean();
+  const applicant = await User.findById(leave.userId).select('employeeType isSystemAdmin employmentStatus gender').lean();
   if ((applicant?.employeeType === 'HR' || applicant?.isSystemAdmin) && !isAdminUser(req)) {
     throw new AppError('Forbidden: Leave submitted by HR can only be approved or rejected by an Administrator', 403);
   }
@@ -337,7 +502,8 @@ exports.reviewLeaveRequest = asyncHandler(async (req, res) => {
         status: 'APPROVED',
       }).lean();
       const usedApproved = existingApproved.reduce((s, l) => s + (l.daysCount || 0), 0);
-      const remaining = Math.max(0, payrollConfig.allowedPaidLeaves - usedApproved);
+      const userAllowed = resolveAllowedPaidLeaves(applicant, payrollConfig);
+      const remaining = Math.max(0, userAllowed - usedApproved);
       if (leave.daysCount > remaining) {
         throw new AppError(`Employee only has ${remaining} paid leave day(s) remaining in this cycle.`, 400);
       }
@@ -392,4 +558,131 @@ exports.reviewLeaveRequest = asyncHandler(async (req, res) => {
   });
 
   res.json({ success: true, leave });
+});
+
+exports.applyOvertimeClass = asyncHandler(async (req, res) => {
+  if (req.user?.employeeType !== 'FACULTY') {
+    throw new AppError('Only Faculty employees can submit overtime class requests', 403);
+  }
+  const { date, classCount = 1, topic = '' } = req.body;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) {
+    throw new AppError('Valid date (YYYY-MM-DD) is required', 400);
+  }
+  const count = Math.max(1, Math.min(20, Number(classCount) || 1));
+  if (!String(topic).trim()) {
+    throw new AppError('Class topic / details are required', 400);
+  }
+
+  const org = await Organization.findById(req.user.organizationId).select('settings.payrollConfig').lean();
+  const payrollConfig = normalizePayrollConfig(org?.settings?.payrollConfig);
+  const currentCycle = computeCurrentCycleRange(payrollConfig);
+
+  if (date < currentCycle.fromDate || date > currentCycle.toDate) {
+    throw new AppError(
+      `Overtime class date must fall within the active cycle (${currentCycle.fromDate} to ${currentCycle.toDate})`,
+      400
+    );
+  }
+
+  const rate = payrollConfig.overtimeClassAmount;
+  const ot = await OvertimeClassRequest.create({
+    organizationId: req.user.organizationId,
+    userId: req.user._id,
+    departmentId: req.user.departmentId || null,
+    date,
+    classCount: count,
+    topic: String(topic).trim(),
+    cycleFrom: currentCycle.fromDate,
+    cycleTo: currentCycle.toDate,
+    amountPerClass: rate,
+    totalAmount: count * rate,
+    status: 'PENDING',
+  });
+
+  await recordAudit({
+    organizationId: req.user.organizationId,
+    actorId: req.user._id,
+    action: 'OVERTIME_CLASS_APPLIED',
+    entityType: 'OvertimeClassRequest',
+    entityId: ot._id,
+    newValue: { date, classCount: count, topic: ot.topic },
+  });
+
+  res.status(201).json({ success: true, overtimeClass: ot });
+});
+
+exports.cancelOvertimeClass = asyncHandler(async (req, res) => {
+  const ot = await OvertimeClassRequest.findOne({
+    _id: req.params.id,
+    organizationId: req.user.organizationId,
+    userId: req.user._id,
+  });
+  if (!ot) throw new AppError('Overtime class request not found', 404);
+  if (ot.status !== 'PENDING') {
+    throw new AppError('Only pending overtime class requests can be cancelled', 400);
+  }
+  ot.status = 'CANCELLED';
+  await ot.save();
+  res.json({ success: true, overtimeClass: ot });
+});
+
+exports.listOvertimeApprovals = asyncHandler(async (req, res) => {
+  const filter = { organizationId: req.user.organizationId };
+  if (req.query.status && req.query.status !== 'ALL') {
+    filter.status = req.query.status;
+  }
+  const overtimeRequests = await OvertimeClassRequest.find(filter)
+    .populate('userId', 'employeeId name email designation employeeType departmentId')
+    .populate('departmentId', 'name code')
+    .populate('reviewedBy', 'name employeeId')
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .lean();
+
+  res.json({ success: true, overtimeRequests });
+});
+
+exports.reviewOvertimeClass = asyncHandler(async (req, res) => {
+  const { action, reviewNote = '' } = req.body;
+  if (!['APPROVED', 'REJECTED'].includes(action)) {
+    throw new AppError('action must be APPROVED or REJECTED', 400);
+  }
+
+  const ot = await OvertimeClassRequest.findOne({
+    _id: req.params.id,
+    organizationId: req.user.organizationId,
+  });
+  if (!ot) throw new AppError('Overtime class request not found', 404);
+  if (ot.status !== 'PENDING') {
+    throw new AppError(`Overtime request is already ${ot.status}`, 400);
+  }
+  if (String(ot.userId) === String(req.user._id) && !isAdminUser(req)) {
+    throw new AppError('You cannot approve or reject your own overtime request', 403);
+  }
+
+  if (action === 'APPROVED') {
+    const org = await Organization.findById(req.user.organizationId).select('settings.payrollConfig').lean();
+    const payrollConfig = normalizePayrollConfig(org?.settings?.payrollConfig);
+    ot.amountPerClass = payrollConfig.overtimeClassAmount;
+    ot.totalAmount = Number(ot.classCount || 1) * payrollConfig.overtimeClassAmount;
+  }
+
+  ot.status = action;
+  ot.reviewedBy = req.user._id;
+  ot.reviewedAt = new Date();
+  ot.reviewNote = String(reviewNote || '').trim();
+  await ot.save();
+
+  await Notification.create({
+    organizationId: req.user.organizationId,
+    userId: ot.userId,
+    eventType: action === 'APPROVED' ? 'OVERTIME_APPROVED' : 'OVERTIME_REJECTED',
+    title: `Overtime Class ${action === 'APPROVED' ? 'Approved' : 'Rejected'}`,
+    message: `Your overtime class request on ${ot.date} (${ot.classCount} class(es)) was ${action.toLowerCase()}.`,
+    entityType: 'OvertimeClassRequest',
+    entityId: ot._id,
+    channelsSent: ['IN_APP'],
+  }).catch(() => {});
+
+  res.json({ success: true, overtimeClass: ot });
 });

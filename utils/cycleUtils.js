@@ -18,7 +18,23 @@ function normalizePayrollConfig(raw = {}) {
     cycleEndDay: Number(raw.cycleEndDay || 25),
     halfDaySalaryPercent: raw.halfDaySalaryPercent !== undefined ? Number(raw.halfDaySalaryPercent) : 50,
     allowedPaidLeaves: raw.allowedPaidLeaves !== undefined ? Math.max(0, Number(raw.allowedPaidLeaves) || 0) : 1,
+    permanentPaidLeavesMale: raw.permanentPaidLeavesMale !== undefined ? Math.max(0, Number(raw.permanentPaidLeavesMale) || 0) : 2,
+    permanentPaidLeavesFemale: raw.permanentPaidLeavesFemale !== undefined ? Math.max(0, Number(raw.permanentPaidLeavesFemale) || 0) : 3,
+    probationPaidLeaves: raw.probationPaidLeaves !== undefined ? Math.max(0, Number(raw.probationPaidLeaves) || 0) : 0,
+    overtimeClassAmount: raw.overtimeClassAmount !== undefined ? Math.max(0, Number(raw.overtimeClassAmount) || 0) : 150,
+    minOnboardingDaysForPayroll: raw.minOnboardingDaysForPayroll !== undefined ? Math.max(0, Number(raw.minOnboardingDaysForPayroll) || 0) : 8,
   };
+}
+
+function resolveAllowedPaidLeaves(user, payrollConfig) {
+  const cfg = normalizePayrollConfig(payrollConfig);
+  if (user?.employmentStatus === 'PROBATION') {
+    return cfg.probationPaidLeaves;
+  }
+  if (user?.gender === 'FEMALE') {
+    return cfg.permanentPaidLeavesFemale;
+  }
+  return cfg.permanentPaidLeavesMale;
 }
 
 /**
@@ -154,6 +170,7 @@ function computePreviousCycleRange(payrollConfig) {
 
 module.exports = {
   normalizePayrollConfig,
+  resolveAllowedPaidLeaves,
   computeCurrentCycleRange,
   computePreviousCycleRange,
   computeCompletedCycleRange,

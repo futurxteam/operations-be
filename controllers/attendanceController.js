@@ -76,7 +76,7 @@ exports.listLinkedUsersAttendance = asyncHandler(async (req, res) => {
     status: 'ACTIVE',
   })
     .populate('departmentId', 'name code')
-    .select('employeeId name email designation departmentId biometricLink')
+    .select('employeeId name email designation employeeType departmentId biometricLink')
     .sort({ name: 1 })
     .lean();
 
@@ -130,7 +130,7 @@ exports.listLinkedUsersAttendance = asyncHandler(async (req, res) => {
 async function buildUserAttendancePayload({ organizationId, userId, query }) {
   const user = await User.findOne({ _id: userId, organizationId })
     .populate('departmentId', 'name code')
-    .select('employeeId name email designation departmentId biometricLink')
+    .select('employeeId name email designation employeeType departmentId biometricLink')
     .lean();
   if (!user) throw new AppError('Employee not found', 404);
 

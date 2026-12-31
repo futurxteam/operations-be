@@ -54,7 +54,11 @@ function splitNameFields(name = '', firstName = '', lastName = '') {
 }
 
 exports.createUser = asyncHandler(async (req, res) => {
-  const { employeeId, firstName, lastName, name, email, password, designation, departmentId, reportingManagerId, roleIds, employeeType, monthlySalary, lmsLink, salesLink, biometricLink } = req.body;
+  const {
+    employeeId, firstName, lastName, name, email, password, designation,
+    departmentId, reportingManagerId, roleIds, employeeType, employmentStatus,
+    gender, onboardedDate, monthlySalary, lmsLink, salesLink, biometricLink,
+  } = req.body;
   const resolvedNames = splitNameFields(name, firstName, lastName);
   if (!resolvedNames.name || !email || !password) {
     throw new AppError('name (or firstName), email, and password are required', 400);
@@ -85,6 +89,9 @@ exports.createUser = asyncHandler(async (req, res) => {
     passwordHash,
     designation: designation || (employeeType === 'FACULTY' ? 'Faculty' : employeeType === 'HR' ? 'HR' : 'Employee'),
     employeeType: ['FACULTY', 'HR'].includes(employeeType) ? employeeType : 'STAFF',
+    employmentStatus: ['PERMANENT', 'PROBATION'].includes(employmentStatus) ? employmentStatus : 'PERMANENT',
+    gender: ['MALE', 'FEMALE', 'OTHER', ''].includes(gender) ? (gender || '') : '',
+    onboardedDate: onboardedDate ? new Date(onboardedDate) : null,
     monthlySalary: Number(monthlySalary) > 0 ? Number(monthlySalary) : 0,
     lmsLink: lmsLink || { linked: false },
     salesLink: salesLink || { linked: false },
@@ -140,7 +147,11 @@ exports.updateUser = asyncHandler(async (req, res) => {
     status: user.status,
   };
 
-  const { firstName, lastName, name, designation, departmentId, reportingManagerId, roleIds, status, password, employeeType, monthlySalary, lmsLink, salesLink, biometricLink } = req.body;
+  const {
+    firstName, lastName, name, designation, departmentId, reportingManagerId,
+    roleIds, status, password, employeeType, employmentStatus, gender, onboardedDate,
+    monthlySalary, lmsLink, salesLink, biometricLink,
+  } = req.body;
   const wasBiometricLinked = Boolean(user.biometricLink?.linked);
   if (firstName !== undefined || lastName !== undefined || name !== undefined) {
     const resolvedNames = splitNameFields(
@@ -156,6 +167,9 @@ exports.updateUser = asyncHandler(async (req, res) => {
   }
   if (designation !== undefined) user.designation = designation;
   if (employeeType !== undefined) user.employeeType = ['FACULTY', 'HR'].includes(employeeType) ? employeeType : 'STAFF';
+  if (employmentStatus !== undefined) user.employmentStatus = ['PERMANENT', 'PROBATION'].includes(employmentStatus) ? employmentStatus : 'PERMANENT';
+  if (gender !== undefined) user.gender = ['MALE', 'FEMALE', 'OTHER', ''].includes(gender) ? (gender || '') : '';
+  if (onboardedDate !== undefined) user.onboardedDate = onboardedDate ? new Date(onboardedDate) : null;
   if (monthlySalary !== undefined) user.monthlySalary = Math.max(0, Number(monthlySalary) || 0);
   if (lmsLink !== undefined) user.lmsLink = lmsLink;
   if (salesLink !== undefined) user.salesLink = salesLink;

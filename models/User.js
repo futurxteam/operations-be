@@ -15,6 +15,9 @@ const userSchema = new mongoose.Schema(
     roleIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Role' }],
     status: { type: String, enum: ['ACTIVE', 'INACTIVE', 'TRANSFERRED'], default: 'ACTIVE' },
     employeeType: { type: String, enum: ['STAFF', 'FACULTY', 'HR'], default: 'STAFF' },
+    employmentStatus: { type: String, enum: ['PERMANENT', 'PROBATION'], default: 'PERMANENT' },
+    gender: { type: String, enum: ['MALE', 'FEMALE', 'OTHER', ''], default: '' },
+    onboardedDate: { type: Date, default: null },
     monthlySalary: { type: Number, default: 0, min: 0 },
     lmsLink: {
       linked: { type: Boolean, default: false },

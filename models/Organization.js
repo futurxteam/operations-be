@@ -49,6 +49,11 @@ const organizationSchema = new mongoose.Schema(
         cycleEndDay: { type: Number, default: 25, min: 1, max: 31 },
         halfDaySalaryPercent: { type: Number, default: 50, min: 0, max: 100 },
         allowedPaidLeaves: { type: Number, default: 1, min: 0, max: 31 },
+        permanentPaidLeavesMale: { type: Number, default: 2, min: 0, max: 31 },
+        permanentPaidLeavesFemale: { type: Number, default: 3, min: 0, max: 31 },
+        probationPaidLeaves: { type: Number, default: 0, min: 0, max: 31 },
+        overtimeClassAmount: { type: Number, default: 150, min: 0 },
+        minOnboardingDaysForPayroll: { type: Number, default: 8, min: 0, max: 31 },
       },
       videoConfig: {
         jitsiDomain: { type: String, default: 'meet.jit.si' },

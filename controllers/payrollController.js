@@ -1,24 +1,28 @@
 const Organization = require('../models/Organization');
 const User = require('../models/User');
 const EmployeeAttendance = require('../models/EmployeeAttendance');
+const OvertimeClassRequest = require('../models/OvertimeClassRequest');
 const { asyncHandler, AppError } = require('../utils/httpUtils');
 const { recordAudit } = require('../services/auditService');
 const { syncAttendanceIfAllowed, normalizeSla } = require('../services/hikConnectService');
-
 const {
   normalizePayrollConfig,
+  resolveAllowedPaidLeaves,
   computeCurrentCycleRange,
   computePreviousCycleRange,
   computeCompletedCycleRange: computeDefaultCycleRange,
   enumerateDates,
 } = require('../utils/cycleUtils');
 
-function resolveDayStatus(attRecord) {
+function resolveDayStatus(attRecord, isFaculty = false) {
   if (attRecord?.manualOverride?.status) {
     return { status: attRecord.manualOverride.status, isManual: true };
   }
   if (!attRecord) {
     return { status: 'ABSENT', isManual: false };
+  }
+  if (isFaculty) {
+    return { status: 'PRESENT', isManual: false };
   }
   if (attRecord.status === 'HALF_DAY' || attRecord.status === 'SINGLE_PUNCH') {
     return { status: 'HALF_DAY', isManual: false };
@@ -26,7 +30,32 @@ function resolveDayStatus(attRecord) {
   return { status: 'PRESENT', isManual: false };
 }
 
-function calculateEmployeePayroll({ user, dates, workingSet, attByDate, halfDaySalaryPercent, allowedPaidLeaves = 1 }) {
+function calculateEmployeePayroll({
+  user,
+  dates,
+  workingSet,
+  attByDate,
+  payrollConfig,
+  toDate,
+  overtimeClasses = 0,
+  overtimePay = 0,
+}) {
+  const halfDaySalaryPercent = payrollConfig.halfDaySalaryPercent;
+  const allowedPaidLeaves = resolveAllowedPaidLeaves(user, payrollConfig);
+  const isFaculty = user.employeeType === 'FACULTY';
+  const minOnboardingDays = Number(payrollConfig.minOnboardingDaysForPayroll ?? 8);
+
+  const onboardStr = user.onboardedDate ? new Date(user.onboardedDate).toISOString().slice(0, 10) : null;
+  let forwardedToNextCycle = false;
+  let daysFromOnboardToEnd = null;
+  if (onboardStr) {
+    daysFromOnboardToEnd =
+      Math.floor((new Date(`${toDate}T00:00:00Z`) - new Date(`${onboardStr}T00:00:00Z`)) / 86400000) + 1;
+    if (onboardStr > toDate || daysFromOnboardToEnd < minOnboardingDays) {
+      forwardedToNextCycle = true;
+    }
+  }
+
   let totalWorkingDays = 0;
   let presentDays = 0;
   let paidLeaveDays = 0;
@@ -34,7 +63,8 @@ function calculateEmployeePayroll({ user, dates, workingSet, attByDate, halfDayS
   let absentDays = 0;
 
   const rawCalendar = dates.map(({ date, weekday }) => {
-    const isWorkingDay = workingSet.has(weekday);
+    const isBeforeOnboard = Boolean(onboardStr && date < onboardStr);
+    const isWorkingDay = workingSet.has(weekday) && !isBeforeOnboard;
     const att = attByDate.get(date) || null;
     if (!isWorkingDay) {
       return {
@@ -43,24 +73,24 @@ function calculateEmployeePayroll({ user, dates, workingSet, attByDate, halfDayS
         isWorkingDay: false,
         dayStatus: 'NON_WORKING',
         isManual: false,
-        checkIn: att?.checkIn || '',
-        checkOut: att?.checkOut || '',
-        workMinutes: att?.workMinutes || 0,
-        note: att?.manualOverride?.note || '',
+        checkIn: isFaculty ? '' : (att?.checkIn || ''),
+        checkOut: isFaculty ? '' : (att?.checkOut || ''),
+        workMinutes: isFaculty ? 0 : (att?.workMinutes || 0),
+        note: att?.manualOverride?.note || (isBeforeOnboard ? 'Before onboarded date' : ''),
       };
     }
 
     totalWorkingDays += 1;
-    const resolved = resolveDayStatus(att);
+    const resolved = resolveDayStatus(att, isFaculty);
     return {
       date,
       weekday,
       isWorkingDay: true,
       dayStatus: resolved.status,
       isManual: resolved.isManual,
-      checkIn: att?.checkIn || '',
-      checkOut: att?.checkOut || '',
-      workMinutes: att?.workMinutes || 0,
+      checkIn: isFaculty ? '' : (att?.checkIn || ''),
+      checkOut: isFaculty ? '' : (att?.checkOut || ''),
+      workMinutes: isFaculty ? 0 : (att?.workMinutes || 0),
       note: att?.manualOverride?.note || '',
     };
   });
@@ -84,9 +114,14 @@ function calculateEmployeePayroll({ user, dates, workingSet, attByDate, halfDayS
   });
 
   const monthlySalary = Number(user.monthlySalary || 0);
-  const perDaySalary = totalWorkingDays > 0 ? monthlySalary / totalWorkingDays : 0;
-  const payableDays = presentDays + paidLeaveDays + halfDays * (halfDaySalaryPercent / 100);
-  const receivableSalary = Math.round(payableDays * perDaySalary);
+  // Fixed 30-day salary calculation; unpaid leaves & half-day rates deducted from working days pay
+  const perDaySalary = monthlySalary / 30;
+  const deductionDays = absentDays + halfDays * (1 - halfDaySalaryPercent / 100);
+  const payableDays = Math.max(0, 30 - deductionDays);
+  const baseReceivableSalary = forwardedToNextCycle
+    ? 0
+    : Math.max(0, Math.round(monthlySalary - deductionDays * perDaySalary));
+  const receivableSalary = baseReceivableSalary + (forwardedToNextCycle ? 0 : Number(overtimePay || 0));
 
   return {
     calendar,
@@ -99,8 +134,14 @@ function calculateEmployeePayroll({ user, dates, workingSet, attByDate, halfDayS
       absentDays,
       allowedPaidLeaves: Number(allowedPaidLeaves || 0),
       halfDaySalaryPercent,
+      deductionDays: Number(deductionDays.toFixed(2)),
       payableDays: Number(payableDays.toFixed(2)),
       perDaySalary: Math.round(perDaySalary),
+      overtimeClasses: Number(overtimeClasses || 0),
+      overtimePay: forwardedToNextCycle ? 0 : Number(overtimePay || 0),
+      forwardedToNextCycle,
+      onboardedDate: onboardStr,
+      minOnboardingDays,
       receivableSalary,
     },
   };
@@ -128,14 +169,19 @@ exports.getPayrollSummary = asyncHandler(async (req, res) => {
     }).catch((err) => ({ ...syncInfo, error: err.message }));
   }
 
-  const [users, attendances] = await Promise.all([
+  const [users, attendances, overtimeReqs] = await Promise.all([
     User.find({ organizationId: req.user.organizationId, status: 'ACTIVE' })
       .populate('departmentId', 'name code')
-      .select('employeeId name email designation employeeType monthlySalary departmentId biometricLink')
+      .select('employeeId name email designation employeeType employmentStatus gender onboardedDate monthlySalary departmentId biometricLink')
       .sort({ name: 1 })
       .lean(),
     EmployeeAttendance.find({
       organizationId: req.user.organizationId,
+      date: { $gte: fromDate, $lte: toDate },
+    }).lean(),
+    OvertimeClassRequest.find({
+      organizationId: req.user.organizationId,
+      status: 'APPROVED',
       date: { $gte: fromDate, $lte: toDate },
     }).lean(),
   ]);
@@ -147,18 +193,30 @@ exports.getPayrollSummary = asyncHandler(async (req, res) => {
     attMap.get(uid).set(a.date, a);
   }
 
+  const otMap = new Map();
+  for (const ot of overtimeReqs) {
+    const uid = String(ot.userId);
+    const prev = otMap.get(uid) || { classes: 0, pay: 0 };
+    prev.classes += Number(ot.classCount || 0);
+    prev.pay += Number(ot.totalAmount || (ot.classCount || 0) * payrollConfig.overtimeClassAmount);
+    otMap.set(uid, prev);
+  }
+
   const dates = enumerateDates(fromDate, toDate);
   const workingSet = new Set(payrollConfig.workingDays);
 
   const rows = users.map((u) => {
     const userAtt = attMap.get(String(u._id)) || new Map();
+    const ot = otMap.get(String(u._id)) || { classes: 0, pay: 0 };
     const { summary } = calculateEmployeePayroll({
       user: u,
       dates,
       workingSet,
       attByDate: userAtt,
-      halfDaySalaryPercent: payrollConfig.halfDaySalaryPercent,
-      allowedPaidLeaves: payrollConfig.allowedPaidLeaves,
+      payrollConfig,
+      toDate,
+      overtimeClasses: ot.classes,
+      overtimePay: ot.pay,
     });
     return {
       ...u,
@@ -182,7 +240,7 @@ exports.getPayrollSummary = asyncHandler(async (req, res) => {
 exports.getEmployeePayrollDetail = asyncHandler(async (req, res) => {
   const user = await User.findOne({ _id: req.params.userId, organizationId: req.user.organizationId })
     .populate('departmentId', 'name code')
-    .select('employeeId name email designation employeeType monthlySalary departmentId biometricLink')
+    .select('employeeId name email designation employeeType employmentStatus gender onboardedDate monthlySalary departmentId biometricLink')
     .lean();
   if (!user) throw new AppError('Employee not found', 404);
 
@@ -208,11 +266,25 @@ exports.getEmployeePayrollDetail = asyncHandler(async (req, res) => {
     }).catch((err) => ({ ...syncInfo, error: err.message }));
   }
 
-  const attendances = await EmployeeAttendance.find({
-    organizationId: req.user.organizationId,
-    userId: user._id,
-    date: { $gte: fromDate, $lte: toDate },
-  }).lean();
+  const [attendances, overtimeReqs] = await Promise.all([
+    EmployeeAttendance.find({
+      organizationId: req.user.organizationId,
+      userId: user._id,
+      date: { $gte: fromDate, $lte: toDate },
+    }).lean(),
+    OvertimeClassRequest.find({
+      organizationId: req.user.organizationId,
+      userId: user._id,
+      status: 'APPROVED',
+      date: { $gte: fromDate, $lte: toDate },
+    }).lean(),
+  ]);
+
+  const otClasses = overtimeReqs.reduce((s, o) => s + Number(o.classCount || 0), 0);
+  const otPay = overtimeReqs.reduce(
+    (s, o) => s + Number(o.totalAmount || (o.classCount || 0) * payrollConfig.overtimeClassAmount),
+    0
+  );
 
   const attByDate = new Map(attendances.map((a) => [a.date, a]));
   const dates = enumerateDates(fromDate, toDate);
@@ -222,8 +294,10 @@ exports.getEmployeePayrollDetail = asyncHandler(async (req, res) => {
     dates,
     workingSet,
     attByDate,
-    halfDaySalaryPercent: payrollConfig.halfDaySalaryPercent,
-    allowedPaidLeaves: payrollConfig.allowedPaidLeaves,
+    payrollConfig,
+    toDate,
+    overtimeClasses: otClasses,
+    overtimePay: otPay,
   });
 
   res.json({

@@ -24,8 +24,14 @@ router.get('/my', leaveController.getMyWorkAndLeave);
 router.post('/apply', leaveController.applyLeave);
 router.patch('/:id/cancel', leaveController.cancelMyLeave);
 
-// Approval management
+// Faculty overtime class self-service
+router.post('/overtime/apply', leaveController.applyOvertimeClass);
+router.patch('/overtime/:id/cancel', leaveController.cancelOvertimeClass);
+
+// Approval management (HR & Admin)
 router.get('/approvals', requireLeaveApprover, leaveController.listLeaveApprovals);
 router.patch('/:id/review', requireLeaveApprover, leaveController.reviewLeaveRequest);
+router.get('/overtime/approvals', requireLeaveApprover, leaveController.listOvertimeApprovals);
+router.patch('/overtime/:id/review', requireLeaveApprover, leaveController.reviewOvertimeClass);
 
 module.exports = router;
